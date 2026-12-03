@@ -15,7 +15,6 @@ import type {
 import { formatBytes, formatReleaseDate, noteLines, useUpdateDownload } from '../components/UpdatePanel'
 import { BrandMark } from '../components/BrandMark'
 import { FontLibrary } from '../components/FontLibrary'
-import { commitAsOneShot, setOneShotDirection } from '../components/viewTransition'
 import { ThemeIcon, StartupIcon, ChatIcon, FontIcon, ModelIcon, StorageIcon, AgentIcon, UpdateIcon, LogIcon, AboutIcon } from '../components/SettingsIcons'
 
 const accents = [
@@ -292,6 +291,14 @@ function AppearanceSettings({ settings, onChange }: { settings: AppSettings; onC
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="setting-row">
+          <div className="setting-copy">
+            <div className="setting-name">页面动画</div>
+            <div className="setting-desc">换页时新页内容做一次很短的上浮淡入，卡片底板与侧栏原地不动；关闭后直接切换。不跟随系统「减少动态效果」。</div>
+          </div>
+          <Toggle checked={settings.motion} label="页面动画" onChange={next => onChange({ motion: next })} />
         </div>
 
         <div className="settings-callout">
@@ -1005,18 +1012,25 @@ function DownloadBehaviorSettings({ settings, onChange }: {
   onChange: (patch: Partial<AppSettings>) => void
 }) {
   const [limit, setLimit] = useState(String(settings.downloadLimitKbps))
+  const [maxGb, setMaxGb] = useState(String(settings.downloadMaxGb))
   useEffect(() => { setLimit(String(settings.downloadLimitKbps)) }, [settings.downloadLimitKbps])
+  useEffect(() => { setMaxGb(String(settings.downloadMaxGb)) }, [settings.downloadMaxGb])
 
   function applyLimit() {
     const value = Number(limit)
     onChange({ downloadLimitKbps: Number.isFinite(value) ? Math.max(0, Math.min(1048576, Math.trunc(value))) : 0 })
   }
 
+  function applyMaxGb() {
+    const value = Number(maxGb)
+    onChange({ downloadMaxGb: Number.isFinite(value) ? Math.max(0, Math.min(4096, Math.trunc(value))) : 0 })
+  }
+
   return (
     <section className="settings-card settings-detail-card">
       <div className="settings-detail-lead">
         <span className="chip">下载与通知</span>
-        <span>并发数按应用启动时读取，改完要重启天枢；限速对每个下载任务单独生效。</span>
+        <span>并发数按应用启动时读取，改完要重启天枢；限速对每个下载任务单独生效，体积上限在选源阶段拦截。</span>
       </div>
       <div className="setting-row">
         <div className="setting-copy">
@@ -1053,6 +1067,25 @@ function DownloadBehaviorSettings({ settings, onChange }: {
             onBlur={applyLimit}
           />
           <span className="settings-unit">KB/s</span>
+        </div>
+      </div>
+      <div className="setting-row">
+        <div className="setting-copy">
+          <div className="setting-name">下载体积上限</div>
+          <div className="setting-desc">单位 GB；0 表示不限。单个文件超过，或同时下载 / 排队任务的合计超过，都不会开始下载。</div>
+        </div>
+        <div className="settings-number-group">
+          <input
+            className="settings-input settings-number"
+            type="number"
+            min={0}
+            max={4096}
+            value={maxGb}
+            aria-label="下载体积上限"
+            onChange={e => setMaxGb(e.target.value)}
+            onBlur={applyMaxGb}
+          />
+          <span className="settings-unit">GB</span>
         </div>
       </div>
       <div className="setting-row">
@@ -2285,6 +2318,7 @@ const searchIndex: SearchEntry[] = [
   { section: 'appearance', group: '外观与主题', title: '主题与深浅色', keywords: '主题 浅色 深色 跟随系统 外观' },
   { section: 'appearance', group: '外观与主题', title: '窗口材质', keywords: '材质 亚克力 云母 纯色 透明 壁纸' },
   { section: 'appearance', group: '外观与主题', title: '强调色', keywords: '强调色 颜色 配色 蓝' },
+  { section: 'appearance', group: '外观与主题', title: '页面动画', keywords: '动画 过渡 换页 动效 开关 浮层 一镜到底' },
   { section: 'startup', group: '启动与窗口', title: '启动页动画', keywords: '启动页 动画 快速 完整 跳过' },
   { section: 'startup', group: '启动与窗口', title: '启动后打开', keywords: '启动 页面 模型库 对话 上次页面' },
   { section: 'startup', group: '启动与窗口', title: '关闭窗口时收进托盘', keywords: '托盘 关闭 退出 最小化 后台' },
@@ -2330,13 +2364,15 @@ export function SettingsPage({ settings, onChange, onReset, hardware, onReplayTo
   jumpTo?: { section: 'update' | 'updates'; id: number } | null
   onJumpHandled?: () => void
 }) {
+  // 首页与详情共用一个取景框：换的时候只重挂内容，详情做一次很短的入场，不搬整页。
   const [section, setSection] = useState<SettingsSection | null>(null)
+  const [stageSeq, setStageSeq] = useState(0)
   const [sourceState, setSourceState] = useState<ModelSourcesState | null>(null)
   const [query, setQuery] = useState('')
-  /** 设置首页 ↔ 详情页也走同一次运镜，不在详情页里另起一套动画。 */
   const goSection = (next: SettingsSection | null) => {
-    setOneShotDirection(next === null ? 'up' : 'down')
-    commitAsOneShot(() => setSection(next))
+    if (next === section) return
+    setSection(next)
+    setStageSeq(value => value + 1)
   }
   const searchRef = useRef<HTMLInputElement>(null)
   const accentLabel = accents.find(accent => accent.value === settings.accent)?.name ?? '自定义强调色'
@@ -2347,7 +2383,7 @@ export function SettingsPage({ settings, onChange, onReset, hardware, onReplayTo
 
   useEffect(() => {
     if (!jumpTo) return
-    setSection(jumpTo.section)
+    goSection(jumpTo.section)
     onJumpHandled?.()
   }, [jumpTo?.id])
 
@@ -2363,12 +2399,12 @@ export function SettingsPage({ settings, onChange, onReset, hardware, onReplayTo
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && section) {
-        setSection(null)
+        goSection(null)
         return
       }
       if ((event.ctrlKey || event.metaKey) && event.key === ',') {
         event.preventDefault()
-        setSection(null)
+        goSection(null)
         window.setTimeout(() => searchRef.current?.focus(), 0)
       }
     }
@@ -2385,7 +2421,7 @@ export function SettingsPage({ settings, onChange, onReset, hardware, onReplayTo
     {
       id: 'appearance',
       title: '外观与主题',
-      summary: '主题 · 窗口材质 · 强调色',
+      summary: '主题 · 窗口材质 · 强调色 · 页面动画',
       icon: ThemeIcon,
     },
     {
@@ -2403,7 +2439,7 @@ export function SettingsPage({ settings, onChange, onReset, hardware, onReplayTo
     {
       id: 'storage',
       title: '存储与数据',
-      summary: '模型目录与占用 · 缓存清理 · 下载并发与限速',
+      summary: '模型目录与占用 · 缓存清理 · 下载并发 / 限速 / 体积上限',
       icon: StorageIcon,
     },
     {
@@ -2476,37 +2512,35 @@ export function SettingsPage({ settings, onChange, onReset, hardware, onReplayTo
       .slice(0, 10)
   }, [query])
 
-  if (section) {
-    return (
-      <div className="page settings-detail">
-        <div className="settings-shell">
-          <SectionHeader section={section} onBack={() => goSection(null)} />
-          <div className="settings-detail-body">
-            {section === 'appearance' && <AppearanceSettings settings={settings} onChange={onChange} />}
-            {section === 'startup' && <StartupSettings settings={settings} onChange={onChange} />}
-            {section === 'inference' && (
-              <InferenceSettings
-                hardware={hardware}
-                settings={settings}
-                onChange={onChange}
-                onSourcesChange={setSourceState}
-              />
-            )}
-            {section === 'storage' && <StorageSettings settings={settings} onChange={onChange} onReset={onReset} />}
-            {section === 'agent' && <AgentSettings settings={settings} onChange={onChange} />}
-            {section === 'chat' && <ChatSettings settings={settings} onChange={onChange} />}
-            {section === 'fonts' && <FontLibrary value={settings.chatFont} onChange={onChange} />}
-            {section === 'update' && <VersionUpdateSettings settings={settings} onChange={onChange} onOpenReleaseNotes={() => setSection('updates')} />}
-            {section === 'diagnostics' && <DiagnosticSettings settings={settings} onChange={onChange} />}
-            {section === 'about' && <AboutSettings onReplayTour={onReplayTour} />}
-            {section === 'updates' && <UpdateSettings channel={settings.updateChannel} />}
-          </div>
+  const renderDetail = (current: SettingsSection) => (
+    <div className="page settings-detail">
+      <div className="settings-shell">
+        <SectionHeader section={current} onBack={() => goSection(null)} />
+        <div className="settings-detail-body">
+          {current === 'appearance' && <AppearanceSettings settings={settings} onChange={onChange} />}
+          {current === 'startup' && <StartupSettings settings={settings} onChange={onChange} />}
+          {current === 'inference' && (
+            <InferenceSettings
+              hardware={hardware}
+              settings={settings}
+              onChange={onChange}
+              onSourcesChange={setSourceState}
+            />
+          )}
+          {current === 'storage' && <StorageSettings settings={settings} onChange={onChange} onReset={onReset} />}
+          {current === 'agent' && <AgentSettings settings={settings} onChange={onChange} />}
+          {current === 'chat' && <ChatSettings settings={settings} onChange={onChange} />}
+          {current === 'fonts' && <FontLibrary value={settings.chatFont} onChange={onChange} />}
+          {current === 'update' && <VersionUpdateSettings settings={settings} onChange={onChange} onOpenReleaseNotes={() => goSection('updates')} />}
+          {current === 'diagnostics' && <DiagnosticSettings settings={settings} onChange={onChange} />}
+          {current === 'about' && <AboutSettings onReplayTour={onReplayTour} />}
+          {current === 'updates' && <UpdateSettings channel={settings.updateChannel} />}
         </div>
       </div>
-    )
-  }
+    </div>
+  )
 
-  return (
+  const renderHome = () => (
     <div className="page settings-home">
       <div className="settings-shell">
       <div className="page-head settings-home-head">
@@ -2542,7 +2576,7 @@ export function SettingsPage({ settings, onChange, onReset, hardware, onReplayTo
               type="button"
               key={`${item.section}-${item.title}`}
               className="settings-search-hit"
-              onClick={() => commitAsOneShot(() => { setSection(item.section); setQuery('') })}
+              onClick={() => { goSection(item.section); setQuery('') }}
             >
               <span className="settings-search-hit-group">{item.group}</span>
               <span className="settings-search-hit-title">{item.title}</span>
@@ -2605,6 +2639,16 @@ export function SettingsPage({ settings, onChange, onReset, hardware, onReplayTo
           <button type="button" onClick={() => goSection('about')}>许可</button>
         </div>
       </footer>
+      </div>
+    </div>
+  )
+
+  return (
+    <div className="shot-stage settings-stage">
+      <div className="shot-page">
+        <div className="shot-body settings-enter" key={stageSeq}>
+          {section === null ? renderHome() : renderDetail(section)}
+        </div>
       </div>
     </div>
   )

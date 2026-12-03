@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Boxes, Compass, Cpu, DownloadCloud, MessageSquareText, PanelLeftClose, PanelLeftOpen, Settings2 } from 'lucide-react'
 import type { PageKey } from '../types'
 import { APP_VERSION } from '../version'
@@ -13,6 +13,39 @@ const items: { key: PageKey; label: string; icon: typeof Boxes }[] = [
 
 const settingsItem = { key: 'settings' as const, label: '设置', icon: Settings2 }
 
+type NavEntry = { key: PageKey; label: string; icon: typeof Boxes }
+
+/** 导航项：底下一层常规文字，选中时强调色那一层在同一个位置淡入（不做滑块，不让高亮在空档里穿行）。 */
+function NavItem({ item, active, collapsed, badge, onClick }: {
+  item: NavEntry
+  active: boolean
+  collapsed: boolean
+  badge?: ReactNode
+  onClick: () => void
+}) {
+  const Icon = item.icon
+  return (
+    <button
+      type="button"
+      className={`nav-item ${active ? 'active' : ''}`}
+      data-nav={item.key}
+      onClick={onClick}
+      aria-current={active ? 'page' : undefined}
+      title={collapsed ? item.label : undefined}
+      aria-label={collapsed ? item.label : undefined}
+      data-tour={`nav-${item.key}`}
+    >
+      <Icon className="nav-icon" />
+      {!collapsed && <span>{item.label}</span>}
+      {badge}
+      <span className="nav-hi" aria-hidden>
+        <Icon className="nav-icon" />
+        {!collapsed && <span>{item.label}</span>}
+      </span>
+    </button>
+  )
+}
+
 export function Rail({ page, onNavigate, runningDownloads, backend, onTour, collapsed, onToggle }: {
   page: PageKey
   onNavigate: (page: PageKey) => void
@@ -23,32 +56,13 @@ export function Rail({ page, onNavigate, runningDownloads, backend, onTour, coll
   collapsed: boolean
   onToggle: () => void
 }) {
-  const railRef = useRef<HTMLElement | null>(null)
-  const [pill, setPill] = useState<{ top: number; height: number } | null>(null)
   const shownVersion = getRuntimeVersion() || APP_VERSION
   const versionMismatch = !!getRuntimeVersion() && getRuntimeVersion() !== APP_VERSION
-  const SettingsIcon = settingsItem.icon
 
-  // 高亮块跟着当前页在侧栏里滑动，换页时不做淡出淡入——这是“一镜到底”的锚点。
-  useLayoutEffect(() => {
-    const host = railRef.current
-    if (!host) return
-    const measure = () => {
-      const active = host.querySelector<HTMLElement>('.nav-item.active')
-      if (!active) { setPill(null); return }
-      const hostRect = host.getBoundingClientRect()
-      const itemRect = active.getBoundingClientRect()
-      setPill({ top: itemRect.top - hostRect.top, height: itemRect.height })
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(host)
-    return () => observer.disconnect()
-  }, [page, collapsed])
+  const badge = runningDownloads > 0 ? <b className="nav-badge">{runningDownloads}</b> : undefined
 
   return (
-    <aside className={`rail ${collapsed ? 'collapsed' : ''}`} ref={railRef}>
-      {pill && <span className="rail-pill" aria-hidden style={{ top: pill.top, height: pill.height }} />}
+    <aside className={`rail ${collapsed ? 'collapsed' : ''}`}>
       <div className="rail-head">
         {!collapsed && <div className="rail-label">工作台</div>}
         <button
@@ -63,38 +77,25 @@ export function Rail({ page, onNavigate, runningDownloads, backend, onTour, coll
         </button>
       </div>
       <nav className="nav" aria-label="主导航">
-        {items.map(item => {
-          const Icon = item.icon
-          return (
-            <button
-              key={item.key}
-              className={`nav-item ${page === item.key ? 'active' : ''}`}
-              onClick={() => onNavigate(item.key)}
-              aria-current={page === item.key ? 'page' : undefined}
-              title={collapsed ? item.label : undefined}
-              aria-label={collapsed ? item.label : undefined}
-              data-tour={`nav-${item.key}`}
-            >
-              <Icon className="nav-icon" />
-              {!collapsed && <span>{item.label}</span>}
-              {item.key === 'downloads' && runningDownloads > 0 && <b className="nav-badge">{runningDownloads}</b>}
-            </button>
-          )
-        })}
+        {items.map(item => (
+          <NavItem
+            key={item.key}
+            item={item}
+            active={page === item.key}
+            collapsed={collapsed}
+            badge={item.key === 'downloads' ? badge : undefined}
+            onClick={() => onNavigate(item.key)}
+          />
+        ))}
       </nav>
       <div className="rail-spacer" />
       <nav className="nav nav-settings" aria-label="固定入口">
-        <button
-          className={`nav-item ${page === settingsItem.key ? 'active' : ''}`}
+        <NavItem
+          item={settingsItem}
+          active={page === settingsItem.key}
+          collapsed={collapsed}
           onClick={() => onNavigate(settingsItem.key)}
-          aria-current={page === settingsItem.key ? 'page' : undefined}
-          title={collapsed ? settingsItem.label : undefined}
-          aria-label={collapsed ? settingsItem.label : undefined}
-          data-tour="nav-settings"
-        >
-          <SettingsIcon className="nav-icon" />
-          {!collapsed && <span>{settingsItem.label}</span>}
-        </button>
+        />
       </nav>
       {!collapsed && (
         <div className="rail-card">

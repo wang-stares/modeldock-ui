@@ -186,7 +186,7 @@ export function Onboarding({ jobs, onNavigate, onClose }: {
   onClose: (completed: boolean, next?: PageKey) => void
 }) {
   const downloaded = useMemo(() => jobs.filter(job => job.state === 1).length, [jobs])
-  const downloading = useMemo(() => jobs.filter(job => job.state === 0 || job.isRunning).length, [jobs])
+  const downloading = useMemo(() => jobs.filter(job => job.state === 0 || job.state === 4).length, [jobs])
   const steps = useMemo(() => buildSteps({ downloaded, downloading }), [downloaded, downloading])
   const next = useMemo(() => makeNextAction({ downloaded, downloading }), [downloaded, downloading])
 
@@ -215,7 +215,8 @@ export function Onboarding({ jobs, onNavigate, onClose }: {
     return element
   }, [index, steps])
 
-  const measure = useCallback(() => {
+  /** `settle` 为 false 时只量不滚：镜头在途时目标正随视差移动，这时滚动会跳。 */
+  const measure = useCallback((settle = true) => {
     const element = findTarget()
     if (!element) {
       setHole(prev => prev === null ? prev : null)
@@ -223,7 +224,7 @@ export function Onboarding({ jobs, onNavigate, onClose }: {
     }
     let rect = element.getBoundingClientRect()
     // 目标在滚动页里被挡住时，先把它带到视口中间；否则聚光灯会落在窗口外。
-    if (element.closest('.page-scroll') && (rect.top < 64 || rect.bottom > window.innerHeight - 24)) {
+    if (settle && element.closest('.shot-body') && (rect.top < 64 || rect.bottom > window.innerHeight - 24)) {
       element.scrollIntoView({ block: 'center', inline: 'nearest' })
       rect = element.getBoundingClientRect()
     }

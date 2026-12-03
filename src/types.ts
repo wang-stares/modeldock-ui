@@ -1,4 +1,6 @@
 export type PageKey = 'library' | 'models' | 'chat' | 'downloads' | 'settings'
+/** 主导航的固定顺序：换页时镜头按它在轨道上的先后决定往哪边走，标题栏页名条带也按它排。 */
+export const pageKeys: readonly PageKey[] = ['library', 'models', 'chat', 'downloads', 'settings']
 
 /** 代理形态：办公与编程。切形态等于切一个 agent（工具集、预算与工作法都不同），差异在 `AgentProfile` 一处表达。 */
 export type AgentProfileId = 'office' | 'code'
@@ -74,16 +76,31 @@ export interface DownloadJob {
   percent: number
   bytes: number
   totalBytes: number | null
+  queuePosition: number
   bytesPerSecond: number
   etaSeconds: number | null
   message: string
   verification: string
   usedSource: number | null
-  isRunning: boolean
 }
 
-export interface StoredTurn { role: number; content: string; thinking: string }
+export interface StoredTurn { role: number; content: string; thinking: string; aborted?: boolean }
 export interface StoredSession { id: string; title: string; createdAt: string; updatedAt: string; turns: StoredTurn[]; model: string }
+/** 会话导出包络：version 单独写，后面加字段时旧导入器仍能认。 */
+export interface SessionExport { format: string; version: number; exportedAt: string; session: StoredSession }
+
+/** 随消息发送的一张图片。只在这一轮有效，不写进会话。 */
+export interface ChatImagePayload { mimeType: string; dataBase64: string }
+
+/** 按轮撤销的结果：做不到的文件逐条列出来，不假装原子。 */
+export interface AgentUndoResult {
+  ok: boolean
+  message: string
+  restored: number
+  deleted: number
+  unrestorable: string[]
+  turnsRemoved: boolean
+}
 
 /** 「我的模型」页只需要的绑定摘要：不带 turns 正文。 */
 export interface SessionBinding { id: string; title: string; model: string; updatedAt: string }
@@ -153,7 +170,7 @@ export interface ModelDirectorySaveResult {
 export interface ModelDeleteResult { ok: boolean; message: string; revision?: number }
 
 
-export interface StreamChunk { type: 'delta' | 'done' | 'error'; text?: string; result?: ChatResult }
+export interface StreamChunk { type: 'delta' | 'done' | 'error' | 'warning'; text?: string; result?: ChatResult }
 export interface ChatResult { text: string; completed: boolean; cancelled: boolean; error: string; completionTokens: number; promptTokens?: number; elapsedSeconds: number; thinking: string; tokensPerSecond: number; contextBudget?: number; contextWindow?: number }
 
 export type BackendChoice = 'auto' | 'embedded' | 'ollama' | 'edge0'
@@ -175,6 +192,7 @@ export interface AppSettings {
   downloadConcurrency: number
   /** 单任务限速 KB/s；0 表示不限速。 */
   downloadLimitKbps: number
+  downloadMaxGb: number
   /** 下载完成后弹应用内提示并请求任务栏注意。 */
   notifyDownloadComplete: boolean
   /** 内置推理窗口；0 表示按 Agent 预算自动（至少 12800）。 */
@@ -183,6 +201,8 @@ export interface AppSettings {
   inferenceGpuLayers: number
   /** 推理线程；0 表示按物理核自动。 */
   inferenceThreads: number
+  /** 页面动画开关：关掉后换页与浮层都直接切换；不跟随系统「减少动态效果」。 */
+  motion: boolean
   /** 启动页动画：full 完整 / quick 快速。 */
   startupSplash: 'full' | 'quick'
   /** 启动后打开哪一页。 */
@@ -436,6 +456,8 @@ export interface WorkspaceFile {
   dataUrl?: string
 }
 export interface WorkspaceInfo { root: string; exists: boolean; bytes: number; files: number; folders: number; sizeLabel: string }
+/** 工作区监听：revision 只增不减；changed 只是最近变过的相对路径提示。 */
+export interface WorkspaceRevision { revision: number; changed: string[] }
 export interface WorkspaceChangeRow { relativePath: string; action: string; actionLabel: string; reversible: boolean; checkpointId: string; bytes: number; at: string; tool: string; sessionId: string }
 
 export type AgentToolStatus = 'confirm' | 'run' | 'ok' | 'fail' | 'denied'
@@ -501,10 +523,11 @@ export type AgentEvent =
   | { type: 'tool'; runId: string; id: string; name: string; target: string; status: AgentToolStatus; detail?: string; ms?: number; round?: number }
   | { type: 'todo'; items: AgentTodoItem[]; warning?: string }
   | { type: 'confirm'; runId: string; callId: string; tool: string; target: string; title: string; detail: string; kind: string }
-  | { type: 'done'; runId: string; text: string; stop: string; rounds: number; toolCalls: number; error: string; todo: AgentTodoItem[]; planPath?: string; goal?: GoalSnapshot | null; goalSaveError?: string; window?: AgentWindowInfo }
+  | { type: 'done'; runId: string; text: string; stop: string; rounds: number; toolCalls: number; error: string; todo: AgentTodoItem[]; planPath?: string; goal?: GoalSnapshot | null; goalSaveError?: string; window?: AgentWindowInfo; emptyOutput?: boolean; incompleteTodos?: number }
   | { type: 'goal'; state: string; text: string; reason: string; ok: boolean }
   | { type: 'subtask'; runId: string; callId: string; taskId: string; label: string; phase: 'started' | 'ended'; status: string; detail?: string; ok?: boolean; ms?: number }
   | { type: 'error'; text: string; code?: string }
+  | { type: 'notice'; text: string }
 
 export interface FontLibraryItem {
   id: string

@@ -1,39 +1,37 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { initApi, api, takeInstallResult } from './api'
 import { TitleBar } from './components/TitleBar'
 import { Rail } from './components/Rail'
-import { commitAsOneShot, markMotionMode, setOneShotDirection } from './components/viewTransition'
 import { SplashScreen } from './components/SplashScreen'
 import type { LaunchPhase } from './components/SplashScreen'
 import { Onboarding } from './components/Onboarding'
 import { UpdateBanner } from './components/UpdatePanel'
 import { hasSeenOnboarding, markOnboardingSeen } from './onboarding'
+import { LIFT, useSurfaces } from './motion/surface'
+import { motionOn, setMotionEnabled } from './motion/toggle'
+import { PageStage, usePageSwap } from './motion/page'
 import { LibraryPage } from './pages/LibraryPage'
 import { ModelsPage } from './pages/ModelsPage'
 import { ChatPage } from './pages/ChatPage'
 import { DownloadsPage } from './pages/DownloadsPage'
 import { SettingsPage } from './pages/SettingsPage'
-import type { AgentProfileId, AppSettings, DownloadJob, HardwareProfile, PageKey, UpdateCheck } from './types'
+import { pageKeys, type AgentProfileId, type AppSettings, type DownloadJob, type HardwareProfile, type PageKey, type UpdateCheck } from './types'
 
-const defaultSettings: AppSettings = { theme: 'system', material: 'acrylic', accent: '#3482ff', backend: 'auto', autoCheckUpdate: true, autoDownloadUpdate: true, autoInstallOnQuit: true, updateChannel: 'stable', deltaUpdate: true, agentNetwork: false, closeToTray: true, downloadConcurrency: 1, downloadLimitKbps: 0, notifyDownloadComplete: true, inferenceContext: 0, inferenceGpuLayers: -1, inferenceThreads: 0, startupSplash: 'full', startupPage: 'library', chatSendKey: 'enter', chatFontSize: 'standard', chatFont: 'system', chatWrapLong: true, defaultAgentMode: 'last', diagnosticLogEnabled: false, diagnosticLogMode: 'days', diagnosticLogDays: 7, diagnosticLogSizeMb: 100 }
+const defaultSettings: AppSettings = { theme: 'system', material: 'acrylic', accent: '#3482ff', backend: 'auto', autoCheckUpdate: true, autoDownloadUpdate: true, autoInstallOnQuit: true, updateChannel: 'stable', deltaUpdate: true, agentNetwork: false, closeToTray: true, downloadConcurrency: 1, downloadLimitKbps: 0, downloadMaxGb: 0, notifyDownloadComplete: true, inferenceContext: 0, inferenceGpuLayers: -1, inferenceThreads: 0, motion: true, startupSplash: 'full', startupPage: 'library', chatSendKey: 'enter', chatFontSize: 'standard', chatFont: 'system', chatWrapLong: true, defaultAgentMode: 'last', diagnosticLogEnabled: false, diagnosticLogMode: 'days', diagnosticLogDays: 7, diagnosticLogSizeMb: 100 }
 
 function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem('stardock.ui')
-    return raw ? { ...defaultSettings, ...JSON.parse(raw) } as AppSettings : defaultSettings
+    if (!raw) return defaultSettings
+    const saved = JSON.parse(raw) as Partial<AppSettings> | null
+    // 旧版本在这里存过 motion: 'oneshot' | 'ios'，统一归一成布尔
+    return { ...defaultSettings, ...saved, motion: motionOn(saved?.motion) } as AppSettings
   } catch { return defaultSettings }
 }
 
-const pageKeys: PageKey[] = ['library', 'models', 'chat', 'downloads', 'settings']
+/** 主舞台的页面顺序：镜头按它在轨道上的先后决定往哪边走。 */
+const mainOrder = (key: string) => pageKeys.indexOf(key as PageKey)
 
-/** 环境光随页面平移：换页时背景层缓慢挪位，制造“镜头在同一空间里移动”的错觉。 */
-const ambientDrift: Record<PageKey, { x: number; y: number }> = {
-  library: { x: 0, y: 0 },
-  models: { x: 28, y: -16 },
-  chat: { x: -24, y: 20 },
-  downloads: { x: 34, y: 14 },
-  settings: { x: -30, y: -20 },
-}
 function isPageKey(value: string | null): value is PageKey {
   return value !== null && pageKeys.includes(value as PageKey)
 }
@@ -63,12 +61,17 @@ export function App() {
     try { localStorage.setItem('stardock.railCollapsed', railCollapsed ? '1' : '0') } catch { /* 存不进去就算了 */ }
   }, [railCollapsed])
 
-  const [page, setPage] = useState<PageKey>(() => {
+  // 首屏落点：?page= 调试链接优先，其次按本地的启动页设置预判；内核的设置回来后可能再落一次（走 jump，不演）。
+  const [bootPage] = useState<PageKey>(() => {
     const value = new URLSearchParams(window.location.search).get('page')
     if (isPageKey(value)) return value
     return resolveStartupPage(loadSettings().startupPage)
   })
+  // 主舞台：一次只挂一页；换页只给新页的内容播一次短促入场，不搬动卡片本身。
+  const { page, seq, go, jump, target } = usePageSwap(bootPage, mainOrder)
   const [settings, setSettings] = useState<AppSettings>(loadSettings)
+  // 内核回来的设置一律归一后再进状态：旧版 sidecar 可能还回 motion: 'oneshot' 这种字符串。
+  const adoptSettings = useCallback((next: AppSettings) => setSettings({ ...next, motion: motionOn(next.motion) }), [])
   // 当前 agent 形态放在 App：左上角切它，会话页与对话都跟着换（3.x 把它藏在会话页的输入框旁）。
   const [agent, setAgentState] = useState<AgentProfileId>(() => {
     if (settings.defaultAgentMode === 'office' || settings.defaultAgentMode === 'code') {
@@ -99,8 +102,9 @@ export function App() {
     startupPageApplied.current = true
     const queryPage = new URLSearchParams(window.location.search).get('page')
     if (isPageKey(queryPage)) return
-    setPage(resolveStartupPage(settings.startupPage))
-  }, [ready, settings.startupPage])
+    const next = resolveStartupPage(settings.startupPage)
+    if (next !== target()) jump(next)
+  }, [ready, settings.startupPage, target, jump])
 
   // 固定形态只在启动时结算一次；设置页里改「默认 Agent」留给下一次启动。
   useEffect(() => {
@@ -112,17 +116,17 @@ export function App() {
     }
   }, [ready, settings.defaultAgentMode])
 
-  markMotionMode()
 
-  // 只有用户主动换页才记「上次页面」；启动落点、后端回填与 ?page= 调试都不覆盖它。
-  function goPage(next: PageKey) {
-    if (next === page) return
-    const from = pageKeys.indexOf(page)
-    const to = pageKeys.indexOf(next)
-    setOneShotDirection(to > from ? 'down' : 'up')
-    commitAsOneShot(() => setPage(next))
+  // 动效开关只有一个：开 = 换页入场 + 浮层动画，关 = 全部直接切换；不跟随系统「减少动态效果」。
+  const motion = motionOn(settings.motion)
+  useLayoutEffect(() => { setMotionEnabled(motion) }, [motion])
+
+  // 只有用户主动换页才记「上次页面」；判断用引擎的目标页，不读闭包里的 page（定时器与引导会拿着旧的 goPage 调它）。
+  const goPage = useCallback((next: PageKey) => {
+    if (next === target()) return
+    go(next)
     try { localStorage.setItem('stardock.lastPage', next) } catch { /* 隐私模式忽略 */ }
-  }
+  }, [target, go])
 
   function setAgent(next: AgentProfileId) {
     if (next === agent) return
@@ -163,7 +167,7 @@ export function App() {
           api.settings().catch(() => null),
         ])
         if (!alive) return
-        if (saved) setSettings(prev => ({ ...prev, ...saved }))
+        if (saved) setSettings(prev => ({ ...prev, ...saved, motion: motionOn(saved.motion) }))
         setHardware(hw)
         setJobs(list)
         setLaunchPhase('ready')
@@ -195,12 +199,12 @@ export function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [goPage])
 
   // 下载从「进行中」变成「已完成」时提示一次；初始化时已有的历史不算新完成。
   useEffect(() => {
     const finished = jobs.filter(job =>
-      job.state === 1 && previousJobs.current.some(previous => previous.id === job.id && previous.state === 0))
+      job.state === 1 && previousJobs.current.some(previous => previous.id === job.id && (previous.state === 0 || previous.state === 4)))
     previousJobs.current = jobs
     if (finished.length === 0 || !settings.notifyDownloadComplete) return
     const name = finished[0].modelName || finished[0].fileName
@@ -366,7 +370,7 @@ export function App() {
     markOnboardingSeen()
     if (next) goPage(next)
     else if (completed) goPage('library')
-  }, [])
+  }, [goPage])
 
   const snoozeUpdate = useCallback((check: UpdateCheck, hours: number) => {
     try {
@@ -384,52 +388,54 @@ export function App() {
     setUpdateCheck(null)
     setSettingsJump({ section: 'update', id: Date.now() })
     goPage('settings')
-  }, [])
+  }, [goPage])
 
   const openReleaseNotes = useCallback(() => {
     setUpdateCheck(null)
     setSettingsJump({ section: 'updates', id: Date.now() })
     goPage('settings')
-  }, [])
+  }, [goPage])
 
   // 安装器拉不起来时的第三条路：不用现在装，退出应用时自动装（走壳层的退出即安装）。
   const enableQuitInstall = useCallback(() => {
     void api.saveSettings({ ...settings, autoInstallOnQuit: true })
       .then(next => {
-        setSettings(next)
+        adoptSettings(next)
         toast('已开启：下次退出应用时会自动安装新版本')
       })
       .catch(() => toast('开启失败，可以在「设置 → 更新与公告」里手动打开'))
-  }, [settings])
+  }, [settings, adoptSettings])
 
-  const running = useMemo(() => jobs.filter(job => job.state === 0).length, [jobs])
+  const running = useMemo(() => jobs.filter(job => job.state === 0 || job.state === 4).length, [jobs])
 
-  const pageBody = page === 'chat'
-    ? <ChatPage
-        toast={toast}
-        agent={agent}
-        sendKey={settings.chatSendKey}
-        chatFontSize={settings.chatFontSize}
-        chatWrapLong={settings.chatWrapLong}
-        onOpenLibrary={() => goPage('library')}
-        onOpenModels={() => goPage('models')}
-      />
-    : (
-      <div className="page-scroll">
-        {page === 'library' && <LibraryPage hardware={hardware} onHardware={() => { /* popover handled inside page */ }} jobs={jobs} toast={toast} />}
-        {page === 'models' && <ModelsPage toast={toast} onOpenChat={() => goPage('chat')} onOpenLibrary={() => goPage('library')} />}
-        {page === 'downloads' && <DownloadsPage jobs={jobs} refresh={() => void refreshDownloads()} toast={toast} onOpenLibrary={() => goPage('library')} />}
-        {page === 'settings' && <SettingsPage settings={settings} onChange={patch => setSettings(prev => ({ ...prev, ...patch }))} onReset={next => setSettings(next)} hardware={hardware} onReplayTour={replayTour} jumpTo={settingsJump} onJumpHandled={() => setSettingsJump(null)} />}
-      </div>
-    )
+  const renderPage = (key: PageKey) => {
+    switch (key) {
+      case 'chat':
+        return (
+          <ChatPage
+            toast={toast}
+            agent={agent}
+            sendKey={settings.chatSendKey}
+            chatFontSize={settings.chatFontSize}
+            chatWrapLong={settings.chatWrapLong}
+            onOpenLibrary={() => goPage('library')}
+            onOpenModels={() => goPage('models')}
+          />
+        )
+      case 'library':
+        return <LibraryPage hardware={hardware} onHardware={() => { /* popover handled inside page */ }} jobs={jobs} toast={toast} />
+      case 'models':
+        return <ModelsPage toast={toast} onOpenChat={() => goPage('chat')} onOpenLibrary={() => goPage('library')} />
+      case 'downloads':
+        return <DownloadsPage jobs={jobs} refresh={() => void refreshDownloads()} toast={toast} onOpenLibrary={() => goPage('library')} />
+      case 'settings':
+        return <SettingsPage settings={settings} onChange={patch => setSettings(prev => ({ ...prev, ...patch }))} onReset={adoptSettings} hardware={hardware} onReplayTour={replayTour} jumpTo={settingsJump} onJumpHandled={() => setSettingsJump(null)} />
+    }
+  }
 
   return (
-    <div className="app">
-      <div
-        className="ambient"
-        aria-hidden
-        style={{ '--drift-x': `${ambientDrift[page].x}px`, '--drift-y': `${ambientDrift[page].y}px` } as CSSProperties}
-      >
+    <div className="app" data-motion={motion ? 'on' : 'off'}>
+      <div className="ambient" aria-hidden>
         <i /><i /><i />
       </div>
       <TitleBar page={page} agent={agent} onAgent={setAgent} />
@@ -437,8 +443,10 @@ export function App() {
         <div className={`workspace ${railCollapsed ? 'rail-collapsed' : ''}`}>
           <Rail page={page} onNavigate={goPage} runningDownloads={running} backend={backend} onTour={replayTour}
             collapsed={railCollapsed} onToggle={() => setRailCollapsed(v => !v)} />
-          <main className="main">
-            <div className="page-stage" key={page}>{pageBody}</div>
+          <main className="main shot-stage">
+            <PageStage page={page} seq={seq}>
+              {renderPage(page)}
+            </PageStage>
           </main>
         </div>
       )}
@@ -451,23 +459,53 @@ export function App() {
           onDone={finishSplash}
         />
       )}
-      {ready && splashDone && updateCheck && (
-        <UpdateBanner
-          check={updateCheck}
-          onDismiss={() => dismissUpdate(updateCheck)}
-          onOpenSettings={openUpdateSettings}
-          onOpenReleaseNotes={openReleaseNotes}
-          onMessage={toast}
-          onSnooze={(hours) => snoozeUpdate(updateCheck, hours)}
-          onEnableQuitInstall={enableQuitInstall}
-          autoInstallOnQuit={settings.autoInstallOnQuit}
-          forced={updateCheck.forced === true}
-        />
-      )}
+      <UpdateBannerHost
+        check={ready && splashDone ? updateCheck : null}
+        onDismiss={dismissUpdate}
+        onOpenSettings={openUpdateSettings}
+        onOpenReleaseNotes={openReleaseNotes}
+        onMessage={toast}
+        onSnooze={snoozeUpdate}
+        onEnableQuitInstall={enableQuitInstall}
+        autoInstallOnQuit={settings.autoInstallOnQuit}
+      />
       {ready && splashDone && tourOpen && (
         <Onboarding jobs={jobs} onNavigate={goPage} onClose={closeTour} />
       )}
-      {toastText && <div className="toast">{toastText}</div>}
+      <Toast text={toastText} />
     </div>
+  )
+}
+
+/** 顶部提示：入场退场都走同一条曲线；退场期间保留最后一次的文案，不清空。 */
+function Toast({ text }: { text: string }) {
+  const [setRef, present, leaving] = useSurfaces(text !== '', { from: LIFT })
+  const last = useRef('')
+  if (text) last.current = text
+  if (!present) return null
+  return <div className="toast" ref={setRef(0)} inert={leaving}>{last.current}</div>
+}
+
+/** 更新横幅：check 变 null 后先播退场再卸载，退场期间沿用最后一次的 check。 */
+function UpdateBannerHost({ check, onDismiss, onSnooze, ...rest }: {
+  check: UpdateCheck | null
+  onDismiss: (check: UpdateCheck) => void
+  onSnooze: (check: UpdateCheck, hours: number) => void
+} & Omit<ComponentProps<typeof UpdateBanner>, 'check' | 'ref' | 'inert' | 'onDismiss' | 'onSnooze'>) {
+  const [setRef, present, leaving] = useSurfaces(check !== null, { from: 'translateY(-8px)' })
+  const last = useRef<UpdateCheck | null>(null)
+  if (check) last.current = check
+  if (!present || !last.current) return null
+  const current = last.current
+  return (
+    <UpdateBanner
+      {...rest}
+      ref={setRef(0)}
+      inert={leaving}
+      check={current}
+      onDismiss={() => onDismiss(current)}
+      onSnooze={(hours) => onSnooze(current, hours)}
+      forced={current.forced === true}
+    />
   )
 }

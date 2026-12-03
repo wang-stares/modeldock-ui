@@ -1,17 +1,26 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, Bot, Boxes, CircleStop, Cpu, FolderTree, Lock, Loader2, MessageSquarePlus, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Play, Power, Sparkles, Target, Trash2, Wrench, X } from 'lucide-react'
+import { ArrowUp, Bot, Boxes, CircleStop, Cpu, Download, FolderTree, ImagePlus, Lock, Loader2, MessageSquarePlus, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Play, Power, Search, Sparkles, Target, Trash2, Upload, Wrench, X } from 'lucide-react'
+import { surface, surfaceReset, useSurfaces } from '../motion/surface'
 import { agentApi, api, streamAgent, streamChat } from '../api'
 import { WorkspacePanel } from '../components/WorkspacePanel'
-import type { AgentProfileId, AgentConfirm, GoalSnapshot, AgentEvent, AgentMemoryInfo, AgentWindowInfo, AgentTodoItem, AgentToolItem, ChatModels, ChatResult, StoredSession, StoredTurn } from '../types'
+import { MarkdownBody } from '../components/MarkdownBody'
+import type { AgentProfileId, AgentConfirm, GoalSnapshot, AgentEvent, AgentMemoryInfo, AgentWindowInfo, AgentTodoItem, AgentToolItem, ChatModels, ChatResult, ChatImagePayload, StoredSession, StoredTurn } from '../types'
 
-interface UiMessage { role: 'user' | 'assistant'; content: string; thinking?: string; meta?: string }
+interface UiMessage { role: 'user' | 'assistant'; content: string; thinking?: string; meta?: string; turnIndex?: number; images?: string[]; aborted?: boolean }
+
+/** 输入框里待发送的一张图：base64 给接口，data URL 给预览。 */
+interface AttachedImage { id: string; name: string; mime: string; base64: string; url: string }
 
 const starters = [
   '帮我把工作目录里的文件整理成一份清单',
   '看看工作目录里有什么，再写一份 README',
   '读一下 notes.md，把待办事项补全',
 ]
+
+const MAX_IMAGES = 4
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024
+const IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
 
 function subStatusLabel(status: string) {
   return status === 'running' ? '进行中'
@@ -24,13 +33,62 @@ function subStatusLabel(status: string) {
                 : status === 'failed' ? '出错' : status
 }
 
+/** done 帧 stop 值到中文文案的映射；未命中兜底原样展示。键同时覆盖连字符写法与服务端枚举名小写写法。 */
+const STOP_LABELS: Record<string, string> = {
+  cancelled: '被停止',
+  'round-limit': '轮次用完',
+  roundlimit: '轮次用完',
+  'repeated-failure': '连续失败',
+  repeatedfailure: '连续失败',
+  looping: '在打转',
+  'goal-blocked': '目标被挡住',
+  goalblocked: '目标被挡住',
+  'plan-approved': '等你批准计划',
+  planapproved: '等你批准计划',
+}
+
+function stopLabel(stop: string) {
+  return STOP_LABELS[stop] ?? stop
+}
+
 function toUi(turns: StoredTurn[]): UiMessage[] {
-  return turns.filter(t => t.role === 1 || t.role === 2).map(t => ({ role: t.role === 1 ? 'user' : 'assistant', content: t.content, thinking: t.thinking }))
+  const out: UiMessage[] = []
+  turns.forEach((turn, index) => {
+    if (turn.role !== 1 && turn.role !== 2) return
+    out.push({
+      role: turn.role === 1 ? 'user' : 'assistant',
+      content: turn.content,
+      thinking: turn.thinking,
+      aborted: turn.role === 2 && turn.aborted === true,
+      // 撤销锚点要的是原始 Turns 下标，不是过滤后的消息序号。
+      turnIndex: index,
+    })
+  })
+  return out
 }
 function timeLabel(iso: string) {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
   return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+}
+
+/** 导出文件名只去掉 Windows 不认的字符，不把中文标题改写成拼音。 */
+function sessionFileStem(title: string) {
+  const cleaned = title.replace(/[\\/:*?"<>|\r\n]/g, '_').trim().slice(0, 40)
+  return cleaned || '未命名会话'
+}
+
+function downloadJson(filename: string, data: unknown) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  // WebView2 在点击后才开始读 blob；立刻 revoke 会让下载得到空文件。
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 const statusText: Record<AgentToolItem['status'], string> = {
@@ -72,6 +130,14 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
 }) {
   const [sessions, setSessions] = useState<StoredSession[]>([])
   const [activeId, setActiveId] = useState<string>('')
+  const [sessionQuery, setSessionQuery] = useState('')
+  const [editingSessionId, setEditingSessionId] = useState('')
+  const [editingTitle, setEditingTitle] = useState('')
+  // Escape 先置位，紧随其后的 blur 不再把已经取消的标题提交上去。
+  const renameCancelRef = useRef(false)
+  // Enter 已经提交后，输入框卸载触发的 blur 不能再发第二次。
+  const renameBusyRef = useRef(false)
+  const importInputRef = useRef<HTMLInputElement | null>(null)
   const [messages, setMessages] = useState<UiMessage[]>([])
   const [models, setModels] = useState<ChatModels | null>(null)
   // 新会话在「同时驻了好几种」时才需要用户点一份；会话一旦绑上就不再听这个选择。
@@ -86,7 +152,11 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
     try { localStorage.setItem('stardock.sessionsCollapsed', sessionsCollapsed ? '1' : '0') } catch { /* 忽略 */ }
   }, [sessionsCollapsed])
   const [input, setInput] = useState('')
+  const [images, setImages] = useState<AttachedImage[]>([])
+  const imageInputRef = useRef<HTMLInputElement | null>(null)
   const [sending, setSending] = useState(false)
+  // 正在撤销的锚点下标；null = 没有撤销在进行。
+  const [undoing, setUndoing] = useState<number | null>(null)
   const [streamText, setStreamText] = useState('')
   const [error, setError] = useState('')
   const [result, setResult] = useState<ChatResult | null>(null)
@@ -148,9 +218,22 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
   // 这次执行的窗口安排：开跑时先给「要了多少」，结束时补上后端实际给了多少。
   const [windowInfo, setWindowInfo] = useState<AgentWindowInfo | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  // 用户已经按过停止：防止停止按钮连点、以及停止后 done 又补一条完整回答。
+  const stopRequestedRef = useRef(false)
+  // 停止时已经把半句留在界面里；done 再来时不能再追加一遍。
+  const stoppedWithTextRef = useRef(false)
   const bottomRef = useRef<HTMLDivElement | null>(null)
 
   const active = sessions.find(s => s.id === activeId) || null
+  // 搜索在本地过滤：会话已经整份在内存里，再起一个后端索引只会多一层不一致。
+  // 标题与正文都搜，预览只显示最后一条，但搜到的是整段会话。
+  const visibleSessions = useMemo(() => {
+    const query = sessionQuery.trim().toLocaleLowerCase('zh-CN')
+    if (!query) return sessions
+    return sessions.filter(session =>
+      session.title.toLocaleLowerCase('zh-CN').includes(query) ||
+      session.turns.some(turn => turn.content.toLocaleLowerCase('zh-CN').includes(query)))
+  }, [sessions, sessionQuery])
   // 三态分开：把"还没问到"渲染成"没有模型"，sidecar 慢一点用户就会看到"你去下载"，
   // 而机器上其实装着模型——这是真浏览器里抓到的（第 16 轮）。
   const modelsLoading = models === null
@@ -189,7 +272,7 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
     : loaded.length > 1 ? loaded[0] + ' 等 ' + loaded.length + ' 份在跑'
     : runModel || (models === null ? '正在确认已启动的模型…' : '未启动模型·去启动'))
   // 能不能发不看「装了」，看「绑了或在跑」：装了但没启动的模型发不出去，这是 4.0 的规矩。
-  const canSend = input.trim().length > 0 && !sending && (boundModel.length > 0 || loaded.length > 0)
+  const canSend = (input.trim().length > 0 || images.length > 0) && !sending && (boundModel.length > 0 || loaded.length > 0)
 
   useEffect(() => {
     let alive = true
@@ -360,6 +443,96 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
     } catch (e) { toast(e instanceof Error ? e.message : '删除会话失败') }
   }
 
+  function startRename(session: StoredSession) {
+    renameCancelRef.current = false
+    renameBusyRef.current = false
+    setEditingSessionId(session.id)
+    setEditingTitle(session.title || '新会话')
+  }
+
+  function cancelRename() {
+    renameCancelRef.current = true
+    setEditingSessionId('')
+    setEditingTitle('')
+  }
+
+  async function commitRename() {
+    if (renameCancelRef.current) {
+      renameCancelRef.current = false
+      return
+    }
+    if (renameBusyRef.current) return
+    const id = editingSessionId
+    const title = editingTitle.trim()
+    setEditingSessionId('')
+    if (!id || !title) return
+    renameBusyRef.current = true
+    try {
+      const updated = await api.renameSession(id, title)
+      setSessions(prev => prev.map(session => session.id === id ? updated : session))
+      toast('会话已重命名')
+    } catch (e) { toast(e instanceof Error ? e.message : '重命名会话失败') }
+    finally { renameBusyRef.current = false }
+  }
+
+  async function exportActiveSession() {
+    if (!active) return
+    try {
+      const payload = await api.exportSession(active.id)
+      downloadJson(`天枢会话-${sessionFileStem(active.title)}.json`, payload)
+      toast('当前会话已导出')
+    } catch (e) { toast(e instanceof Error ? e.message : '导出会话失败') }
+  }
+
+  async function importSessionFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    // 同一份文件导入第二次也要触发 change；不清空 value，选同一个文件不会有反应。
+    event.target.value = ''
+    if (!file) return
+    if (sending) { toast('正在回复，等这一轮结束再导入'); return }
+    if (file.size > 8 * 1024 * 1024) { toast('会话文件超过 8 MB，已拒绝导入'); return }
+
+    try {
+      const raw = JSON.parse(await file.text()) as { session?: unknown } | unknown
+      const candidate = raw && typeof raw === 'object' && 'session' in raw
+        ? (raw as { session?: unknown }).session
+        : raw
+      if (!candidate || typeof candidate !== 'object') throw new Error('文件里没有会话')
+      const session = candidate as { title?: unknown; turns?: unknown }
+      if (!Array.isArray(session.turns) || session.turns.length === 0) throw new Error('文件里没有可导入的对话')
+      const title = typeof session.title === 'string' ? session.title : undefined
+      const imported = await api.importSession(title, session.turns as StoredTurn[], agent)
+      setSessionQuery('')
+      await refreshSessions(imported.id)
+      toast('会话已导入')
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '导入会话失败：文件不是天枢会话')
+    }
+  }
+
+  /** 退回这条用户消息之前：消息与文件一起回退；做不到的文件由后端逐条报回来。 */
+  async function undoTurn(turnIndex: number) {
+    if (!activeId || sending || undoing !== null) return
+    if (!window.confirm('撤销这一轮及其之后的所有轮次？\n\n文件会恢复到这条消息之前；新建的文件会被删除。\n命令的副作用（装依赖、改数据库等）无法撤销。')) return
+    setUndoing(turnIndex)
+    try {
+      const res = await api.undoAgent(activeId, turnIndex)
+      if (!res.ok) { toast(res.message || '撤销失败'); return }
+      const parts = [`回退 ${res.restored} 个文件`]
+      if (res.deleted > 0) parts.push(`删除 ${res.deleted} 个新建文件`)
+      if (!res.turnsRemoved) parts.push('消息未能截断')
+      if (res.unrestorable.length > 0) parts.push(`${res.unrestorable.length} 个无法恢复：${res.unrestorable.slice(0, 2).join('；')}`)
+      toast(parts.join('，'))
+      setTimeline([])
+      setTodo([])
+      setResult(null)
+      setStreamText('')
+      setStopNote('')
+      await refreshSessions(activeId)
+    } catch (e) { toast(e instanceof Error ? e.message : '撤销失败') }
+    finally { setUndoing(null) }
+  }
+
   function upsertTool(item: AgentToolItem) {
     setTimeline(prev => {
       const index = prev.findIndex(t => t.id === item.id)
@@ -376,6 +549,9 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
 
   function handleAgentEvent(event: AgentEvent) {
     switch (event.type) {
+      case 'notice':
+        toast(event.text)
+        break
       case 'subtask':
         // 卡片以任务号为键：started 先进来占位，ended 再落成状态与耗时
         setSubtasks(prev => {
@@ -439,13 +615,25 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
         if (event.window) setWindowInfo(event.window)
         setApprovedPlan(event.stop === 'plan-approved' ? (event.planPath || '') : '')
         const finalText = event.text || ''
-        if (finalText) setMessages(prev => [...prev, { role: 'assistant', content: finalText }])
+        if (finalText && !stoppedWithTextRef.current) {
+          setMessages(prev => [...prev, {
+            role: 'assistant', content: finalText,
+            aborted: event.stop === 'cancelled' || stopRequestedRef.current,
+          }])
+        }
         setStreamText('')
         setTodo(event.todo || [])
         if (event.stop !== 'finished' && event.stop !== 'completed') {
-          const note = event.error || `这次执行停在「${event.stop}」`
+          const note = event.error || `这次执行停在「${stopLabel(event.stop)}」`
           setStopNote(note)
           if (event.stop === 'error') setError(note)
+        }
+        // 终稿说「做完了」不等于清单清了：差额要当着用户的面亮出来，不能只留一个 0/N 的角标。
+        if (event.incompleteTodos && event.incompleteTodos > 0) {
+          setStopNote(`任务清单还有 ${event.incompleteTodos} 项没完成，终稿不等于全部做完。`)
+        }
+        if (event.emptyOutput) {
+          setStopNote(prev => prev || '这一轮出现过「只有思考、没有正文」，内核已自动重试过。')
         }
         break
       }
@@ -457,14 +645,42 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
     }
   }
 
+  async function addImageFiles(files: FileList | null) {
+    if (!files || files.length === 0) return
+    const room = MAX_IMAGES - images.length
+    if (room <= 0) { toast(`一次最多附 ${MAX_IMAGES} 张图片`); return }
+    const picked = Array.from(files).slice(0, room)
+    const next: AttachedImage[] = []
+    for (const file of picked) {
+      if (!IMAGE_MIMES.includes(file.type)) { toast(`${file.name}：只支持 PNG / JPEG / WebP / GIF`); continue }
+      if (file.size > MAX_IMAGE_BYTES) { toast(`${file.name}：单张不能超过 8 MB`); continue }
+      try {
+        const url = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(String(reader.result || ''))
+          reader.onerror = () => reject(reader.error ?? new Error('读取失败'))
+          reader.readAsDataURL(file)
+        })
+        const comma = url.indexOf(',')
+        if (comma < 0) throw new Error('读取失败')
+        next.push({ id: `${Date.now()}-${next.length}-${file.name}`, name: file.name, mime: file.type, base64: url.slice(comma + 1), url })
+      } catch {
+        toast(`${file.name}：读取失败`)
+      }
+    }
+    if (next.length) setImages(prev => [...prev, ...next].slice(0, MAX_IMAGES))
+    if (files.length > room) toast(`一次最多附 ${MAX_IMAGES} 张图片，多余的没有加入`)
+  }
+
   async function send(forced?: { content: string; followPlan: boolean }) {
     const content = (forced?.content ?? input).trim()
-    if (!content || sending) return
+    const outgoing = forced ? [] : images
+    if ((!content && outgoing.length === 0) || sending) return
     const followPlan = forced?.followPlan ?? false
     let sessionId = activeId
     if (!sessionId) {
       try {
-        const created = await api.createSession(content.slice(0, 24) || '新会话', agent)
+        const created = await api.createSession(content.slice(0, 24) || '图片消息', agent)
         sessionId = created.id
         setSessions(prev => [created, ...prev])
         setActiveId(created.id)
@@ -474,27 +690,31 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
       }
     }
     setInput('')
+    setImages([])
     setSending(true)
     setError('')
     setStreamText('')
+    stopRequestedRef.current = false
+    stoppedWithTextRef.current = false
     setResult(null)
     setStopNote('')
     setTimeline([])
     setTodo([])
     setSubtasks([])
     if (!followPlan) setApprovedPlan('')
-    setMessages(prev => [...prev, { role: 'user', content }])
+    setMessages(prev => [...prev, { role: 'user', content, images: outgoing.map(image => image.url) }])
     const controller = new AbortController()
     abortRef.current = controller
+    const imagePayload: ChatImagePayload[] = outgoing.map(image => ({ mimeType: image.mime, dataBase64: image.base64 }))
     let assembled = ''
     try {
       if (agentMode) {
-        await streamAgent({ sessionId, model: effectiveModel, content, profile, planOnly: followPlan ? false : planOnly, followPlan }, event => {
+        await streamAgent({ sessionId, model: effectiveModel, content, profile, planOnly: followPlan ? false : planOnly, followPlan, images: imagePayload.length ? imagePayload : undefined }, event => {
           if (event.type === 'text') assembled += event.text
           handleAgentEvent(event)
         }, controller.signal)
       } else {
-        await streamChat({ sessionId, model: effectiveModel, content }, chunk => {
+        await streamChat({ sessionId, model: effectiveModel, content, images: imagePayload.length ? imagePayload : undefined }, chunk => {
           if (chunk.type === 'delta' && chunk.text) {
             assembled += chunk.text
             setStreamText(assembled)
@@ -503,11 +723,19 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
             const finalText = final.text || assembled
             if (typeof final.contextBudget === 'number' && final.contextBudget > 0) setContextBudget(final.contextBudget)
             setResult(final)
-            setMessages(prev => [...prev, { role: 'assistant', content: finalText, thinking: final.thinking }])
+            // 停止时已经把半句留在界面里，done 不能再补一条重复回答。
+            if (finalText && !stoppedWithTextRef.current) {
+              setMessages(prev => [...prev, {
+                role: 'assistant', content: finalText, thinking: final.thinking,
+                aborted: final.cancelled === true || stopRequestedRef.current,
+              }])
+            }
             setStreamText('')
             if (final.error) setError(final.error)
           } else if (chunk.type === 'error') {
             setError(chunk.text || '生成失败')
+          } else if (chunk.type === 'warning') {
+            toast(chunk.text || '图片没有参与这一轮')
           }
         }, controller.signal)
       }
@@ -533,6 +761,15 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
   }
 
   function stop() {
+    if (stopRequestedRef.current) return
+    stopRequestedRef.current = true
+    const partial = streamText
+    if (partial.trim()) {
+      stoppedWithTextRef.current = true
+      setMessages(prev => [...prev, { role: 'assistant', content: partial, aborted: true }])
+      setStreamText('')
+    }
+    if (!partial.trim()) setStopNote('已停止生成。')
     if (agentMode && runId) { void agentApi.cancel(runId).catch(() => undefined) }
     abortRef.current?.abort()
   }
@@ -627,6 +864,36 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
     persistInspector(inspectorWidth, false)
   }
 
+  // 窄窗抽屉与遮罩：入场 / 退场都走与换页同一条曲线。抽屉要先挂出来才播得了入场，关掉后留到退场播完才卸载；
+  // 窗口变宽并回固定右栏时不演退场——否则右栏会跟着淡出，既看不见也没有入口。
+  const docked = inspectorOpen && inspectorFits
+  const [drawerShown, setDrawerShown] = useState(false)
+  if (drawerMode && !drawerShown) setDrawerShown(true)
+  const asDrawer = drawerShown && !docked
+  const drawerLeaving = asDrawer && !drawerMode
+  const scrimRef = useRef<HTMLButtonElement | null>(null)
+  const drawerRef = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    const scrim = scrimRef.current
+    const drawer = drawerRef.current
+    if (drawerMode && asDrawer) {
+      surface(scrim, true, 'none', 0.6)
+      surface(drawer, true, 'translateX(100%)', 0.6)
+      return
+    }
+    if (docked) {
+      surfaceReset(scrim)
+      surfaceReset(drawer)
+      setDrawerShown(false)
+      return
+    }
+    if (asDrawer) {
+      const anim = surface(drawer, false, 'translateX(100%)', 0.6) ?? surface(scrim, false, 'none', 0.6)
+      if (anim) anim.finished.then(() => setDrawerShown(false), () => { /* 被新的开合接管 */ })
+      else setDrawerShown(false)
+    }
+  }, [drawerMode, docked, asDrawer])
+
   const layoutStyle = {
     gridTemplateColumns: (() => {
       const left = sessionsCollapsed ? '46px' : '220px'
@@ -644,6 +911,7 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
   return (
     <div className={`chat-layout chat-font-${chatFontSize} ${chatWrapLong ? '' : 'chat-long-lines'}`} style={layoutStyle}>
       <aside className={`chat-col sessions-panel chat-panel ${sessionsCollapsed ? 'collapsed' : ''}`}>
+        <input ref={importInputRef} type="file" accept=".json,application/json" hidden onChange={e => void importSessionFile(e)} />
         {sessionsCollapsed ? (
           <div className="sessions-collapsed">
             <button className="btn ghost icon sm" onClick={() => setSessionsCollapsed(false)}
@@ -655,19 +923,55 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
           <span className="sessions-title">会话</span>
           <span className="sessions-head-actions">
             <button className="btn ghost icon sm" onClick={() => void createSession()} aria-label="新建会话" title="新建会话"><MessageSquarePlus /></button>
+            <button className="btn ghost icon sm" onClick={() => importInputRef.current?.click()} disabled={sending}
+              aria-label="导入会话" title={sending ? '正在回复，暂时不能导入' : '导入会话 JSON'}><Upload /></button>
             <button className="btn ghost icon sm" onClick={() => setSessionsCollapsed(true)}
               aria-expanded={true} aria-label="收起会话列表" title="收起会话列表"><PanelLeftClose /></button>
           </span>
         </div>
         )}
         {!sessionsCollapsed && (
+        <div className="search session-search">
+          <Search />
+          <input value={sessionQuery} onChange={e => setSessionQuery(e.target.value)}
+            placeholder="搜索标题或对话内容" aria-label="搜索会话" spellCheck={false} />
+          {sessionQuery && (
+            <button type="button" className="session-search-clear" onClick={() => setSessionQuery('')}
+              aria-label="清除搜索" title="清除搜索"><X /></button>
+          )}
+        </div>
+        )}
+        {!sessionsCollapsed && (
         <div className="session-list">
-          {sessions.map(session => (
-            <div key={session.id} className={`session-item ${session.id === activeId ? 'active' : ''}`} onClick={() => openSession(session)}>
-              <div className="session-name">{session.title || '未命名会话'}</div>
+          {visibleSessions.map(session => (
+            <div key={session.id}
+              className={`session-item ${session.id === activeId ? 'active' : ''} ${session.id === editingSessionId ? 'editing' : ''}`}
+              onClick={() => { if (session.id !== editingSessionId) openSession(session) }}>
+              <div className="session-line">
+                {session.id === editingSessionId ? (
+                  <input className="session-rename-input" value={editingTitle} autoFocus maxLength={80}
+                    aria-label="重命名会话"
+                    onChange={e => setEditingTitle(e.target.value)}
+                    onClick={e => e.stopPropagation()}
+                    onBlur={() => void commitRename()}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') { e.preventDefault(); void commitRename() }
+                      else if (e.key === 'Escape') { e.preventDefault(); cancelRename() }
+                    }} />
+                ) : (
+                  <div className="session-name">{session.title || '未命名会话'}</div>
+                )}
+                {session.id !== editingSessionId && (
+                  <button type="button" className="session-rename" title="重命名会话" aria-label={`重命名 ${session.title || '会话'}`}
+                    onClick={e => { e.stopPropagation(); startRename(session) }}><Pencil /></button>
+                )}
+              </div>
               <div className="session-preview">{session.turns[session.turns.length - 1]?.content || '暂无消息'}</div>
             </div>
           ))}
+          {!loading && sessions.length > 0 && visibleSessions.length === 0 && (
+            <div className="note" style={{ padding: 10 }}>没有匹配的会话。</div>
+          )}
           {!loading && sessions.length === 0 && <div className="note" style={{ padding: 10 }}>暂无会话，点击右上角新建会话。</div>}
         </div>
         )}
@@ -680,6 +984,10 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
             <div className="chat-title">{active?.title || '新会话'}</div>
             <div className="chat-sub"><i className="status-dot" />{models?.backendDetail || '正在探测本机后端…'}{models?.busy ? <span>· <Loader2 className="spin" style={{ width: 12, height: 12 }} /> {models.busy}</span> : null}</div>
           </div>
+          {active && (
+            <button className="btn ghost icon sm" onClick={() => void exportActiveSession()}
+              title="导出当前会话" aria-label="导出当前会话"><Download /></button>
+          )}
           {sending && <button className="btn" onClick={stop}><CircleStop />停止</button>}
         </div>
 
@@ -712,10 +1020,38 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
               {messages.map((message, index) => (
                 <div key={index} className={`message ${message.role}`}>
                   {message.role === 'assistant' ? (
-                    <div className="msg-body assistant"><span className="msg-avatar">星</span>{message.content}</div>
-                  ) : <div className="bubble-user">{message.content}</div>}
+                    <div className="msg-body assistant"><span className="msg-avatar">星</span><MarkdownBody content={message.content} /></div>
+                  ) : (
+                    <div className="bubble-user">
+                      {message.images && message.images.length > 0 && (
+                        <div className="bubble-images">
+                          {message.images.map((url, imageIndex) => (
+                            <img key={imageIndex} src={url} alt={`附图 ${imageIndex + 1}`} />
+                          ))}
+                        </div>
+                      )}
+                      {message.content}
+                    </div>
+                  )}
+                  {message.aborted && (
+                    <div className="msg-aborted" role="note">
+                      <CircleStop />已停止 · 这条回答不完整，不会带入后续对话
+                    </div>
+                  )}
                   {message.thinking && <div className="thinking">{message.thinking}</div>}
-                  <div className={`msg-meta ${message.role}`}>{message.role === 'assistant' ? '天枢' : timeLabel(new Date().toISOString())}</div>
+                  <div className={`msg-meta ${message.role}`}>{message.role === 'assistant' ? '天枢' : (
+                    <>
+                      {typeof message.turnIndex === 'number' && (
+                        <button
+                          className="msg-undo"
+                          disabled={sending || undoing !== null}
+                          title="退回这条消息之前（含文件改动）"
+                          onClick={() => void undoTurn(message.turnIndex as number)}
+                        >↶ 退回这轮</button>
+                      )}
+                      <span>{timeLabel(new Date().toISOString())}</span>
+                    </>
+                  )}</div>
                 </div>
               ))}
 
@@ -746,7 +1082,7 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
 
               {streamText && (
                 <div className="message assistant">
-                  <div className="msg-body assistant"><span className="msg-avatar">星</span>{streamText}<span className="caret" /></div>
+                  <div className="msg-body assistant"><span className="msg-avatar">星</span><MarkdownBody content={streamText} streaming /><span className="caret" /></div>
                   <div className="msg-meta">{sending ? '正在生成…' : '天枢'}</div>
                 </div>
               )}
@@ -834,6 +1170,22 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
         )}
 
         <div className="composer" data-tour="chat-composer">
+          {images.length > 0 && (
+            <div className="image-strip">
+              {images.map(image => (
+                <div className="image-chip" key={image.id}>
+                  <img src={image.url} alt={image.name} title={image.name} />
+                  <button
+                    type="button"
+                    className="image-remove"
+                    aria-label={`移除 ${image.name}`}
+                    onClick={() => setImages(prev => prev.filter(item => item.id !== image.id))}
+                  ><X size={11} /></button>
+                </div>
+              ))}
+              <span className="image-strip-note">图片只在这一轮有效</span>
+            </div>
+          )}
           <textarea
             value={input}
             onChange={e => setInput(e.target.value)}
@@ -846,12 +1198,30 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
                 void send()
               }
             }}
-            placeholder={!hasModels ? '本机没有可用模型，请先去模型库下载…' : loaded.length === 0 && boundModel.length === 0 ? '先在「我的模型」启动一份模型，再回来发消息…' : (agentMode ? (planOnly ? '描述任务，先看再给计划（这一步不会改文件）' : (profile === 'office' ? '描述任务，例如：把工作目录里的笔记整理成一份周报' : '描述任务，例如：读一下工作目录，写一份 README')) : '输入消息，或打开任务模式让模型动手…')}
+            placeholder={!hasModels ? '本机没有可用模型，请先去模型库下载…' : loaded.length === 0 && boundModel.length === 0 ? '先在「我的模型」启动一份模型，再回来发消息…' : (agentMode ? (planOnly ? '描述任务，先看再给计划（这一步不会改文件）' : (profile === 'office' ? '描述任务，例如：把工作目录里的笔记整理成一份周报' : '描述任务，例如：读一下工作目录，写一份 README')) : '输入消息，或附一张图让模型看看…')}
             aria-label="消息输入"
           />
           <div className="composer-foot">
             {/* 模式、模型、写权限这些"状态"已经收进输入框上方的状态条，这里只留真正的动作。
                 之前同一个控制在三处重复（标题行、输入框下排、右栏），改一处忘另一处就会说谎。 */}
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              multiple
+              hidden
+              onChange={e => { void addImageFiles(e.target.files); e.target.value = '' }}
+            />
+            <button
+              type="button"
+              className="attach-btn"
+              disabled={sending || images.length >= MAX_IMAGES}
+              title={`附图（最多 ${MAX_IMAGES} 张，单张 8 MB）`}
+              aria-label="添加图片"
+              onClick={() => imageInputRef.current?.click()}
+            >
+              <ImagePlus size={15} />
+            </button>
             <span className="composer-chip" title={agentMode ? '读写只限工作目录；这条线由执行器兜，不靠提示词' : '纯对话不动任何文件'}>
               <Cpu />本地推理 · {agentMode ? '动手只看工作目录' : '不改文件'}
             </span>
@@ -876,8 +1246,8 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
         />
       ) : null}
 
-      {drawerMode && (
-        <button className="inspector-scrim" aria-label="关闭右栏" onClick={closeInspector} />
+      {asDrawer && (
+        <button className="inspector-scrim" aria-label="关闭右栏" ref={scrimRef} inert={drawerLeaving} onClick={closeInspector} />
       )}
 
       {(!inspectorOpen || !inspectorFits) ? (
@@ -889,10 +1259,12 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
         </aside>
       ) : null}
 
-      {((inspectorOpen && inspectorFits) || drawerMode) && (
+      {(docked || asDrawer) && (
       <aside
-        className={`chat-col inspector${drawerMode ? ' inspector-drawer' : ''}`}
-        role={drawerMode ? 'dialog' : undefined}
+        className={`chat-col inspector${asDrawer ? ' inspector-drawer' : ''}`}
+        ref={drawerRef}
+        role={asDrawer ? 'dialog' : undefined}
+        inert={drawerLeaving}
         aria-label="右侧工作区"
       >
         {/* 右栏顶部两个视图：概览（会话指标、记忆、目标、工具边界）与工作区（文件 / 预览 / 变更）。
@@ -1125,31 +1497,48 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
       </aside>
       )}
 
-      {confirm && createPortal(
-        <div style={{
-          position: 'fixed', inset: 0, background: 'rgba(0,0,0,.32)', display: 'flex',
-          alignItems: 'center', justifyContent: 'center', zIndex: 40,
-        }}>
-          <div style={{
-            width: 'min(560px, 92vw)', background: 'var(--surface-raised)', borderRadius: 14,
-            padding: '18px 20px', boxShadow: '0 18px 48px rgba(0,0,0,.22)',
-          }}>
-            <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 8 }}>{confirm.title}</div>
-            <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12.5, margin: '0 0 14px', color: 'var(--text-2)', maxHeight: '38vh', overflow: 'auto' }}>{confirm.detail}</pre>
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-              <button className="btn ghost sm" onClick={() => void decide(false, 'once')}>拒绝</button>
-              {confirm.kind !== 'execute' && (
-                <button className="btn ghost sm" onClick={() => void decide(true, 'session')}>本会话都允许</button>
-              )}
-              <button className="btn primary sm" onClick={() => void decide(true, 'once')}>允许一次</button>
-            </div>
-          </div>
-        </div>,
-        // 模态框必须挂在 body 上：祖先 .page-stage 的入场动画（page-in，fill-mode: both）
-        // 会留下 transform，而 CSS 上 transform 祖先会把 position:fixed 的包含块从视口改成它自己——
-        // 结糖果框的位置因此取决于“入场动画跑完没跑完”（第 19 轮真浏览器量到）。
-        document.body,
-      )}
+      <ConfirmDialog request={confirm} onDecide={decide} />
     </div>
+  )
+}
+
+/** Agent 的确认卡：遮罩与卡片各走一条与换页同步的曲线；退场播完才卸载，期间不可点、沿用最后一次的内容。 */
+function ConfirmDialog({ request, onDecide }: {
+  request: AgentConfirm | null
+  onDecide: (allow: boolean, scope: 'once' | 'session') => unknown
+}) {
+  const [setRef, present, leaving] = useSurfaces(request !== null, { from: 'none' }, { from: 'translateY(10px) scale(.98)' })
+  const last = useRef<AgentConfirm | null>(null)
+  if (request) last.current = request
+  if (!present || !last.current) return null
+  const current = last.current
+  return createPortal(
+    <div
+      ref={setRef(0)}
+      inert={leaving}
+      style={{
+        position: 'fixed', inset: 0, background: 'rgba(0,0,0,.32)', display: 'flex',
+        alignItems: 'center', justifyContent: 'center', zIndex: 40,
+      }}>
+      <div
+        ref={setRef(1)}
+        style={{
+          width: 'min(560px, 92vw)', background: 'var(--surface-raised)', borderRadius: 14,
+          padding: '18px 20px', boxShadow: '0 18px 48px rgba(0,0,0,.22)',
+        }}>
+        <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 8 }}>{current.title}</div>
+        <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12.5, margin: '0 0 14px', color: 'var(--text-2)', maxHeight: '38vh', overflow: 'auto' }}>{current.detail}</pre>
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+          <button className="btn ghost sm" onClick={() => { void onDecide(false, 'once') }}>拒绝</button>
+          {current.kind !== 'execute' && (
+            <button className="btn ghost sm" onClick={() => { void onDecide(true, 'session') }}>本会话都允许</button>
+          )}
+          <button className="btn primary sm" onClick={() => { void onDecide(true, 'once') }}>允许一次</button>
+        </div>
+      </div>
+    </div>,
+    // 模态框必须挂在 body 上：祖先带 transform（换页在途时整条车厢都在平移）时，
+    // CSS 会把 position:fixed 的包含块从视口改成那个祖先，框的位置就会跟着动画走。
+    document.body,
   )
 }

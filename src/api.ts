@@ -1,4 +1,4 @@
-import type { AgentMemoryClearResult, AgentMemoryInfo, AppSettings, AutostartState, DiagnosticCleanupResult, DiagnosticLogStatus, DiagnosticTail, FontLibraryState, GoalResult, GoalSnapshot, Edge0Settings, Edge0State, Edge0Status, CatalogModel, ChatModels, DownloadJob, GpuRuntimeActionResult, GpuRuntimeState, HardwareProfile, ModelDirectorySaveResult, ModelDirectoryState, ModelDeleteResult, ModelSourceUpdate, ModelSourcesState, Recommendation, RuntimeOpResult, RuntimeState, StorageCleanupResult, StorageOverview, SessionBinding, SubTasksState, WorkspaceDiff, WebFetchResult, WorkspaceEntry, WorkspaceFile, WorkspaceInfo, WorkspaceChangeRow, StoredSession, StreamChunk, UpdateCheck, UpdateDownload, UpdateInstallPrep, UpdateInstallResult, UpdateOutcome, DeltaPrepareResult } from './types'
+import type { AgentMemoryClearResult, AgentMemoryInfo, AgentUndoResult, AppSettings, AutostartState, DiagnosticCleanupResult, DiagnosticLogStatus, DiagnosticTail, FontLibraryState, GoalResult, GoalSnapshot, Edge0Settings, Edge0State, Edge0Status, CatalogModel, ChatModels, DownloadJob, GpuRuntimeActionResult, GpuRuntimeState, HardwareProfile, ModelDirectorySaveResult, ModelDirectoryState, ModelDeleteResult, ModelSourceUpdate, ModelSourcesState, Recommendation, RuntimeOpResult, RuntimeState, StorageCleanupResult, StorageOverview, SessionBinding, SessionExport, SubTasksState, WorkspaceDiff, WebFetchResult, WorkspaceEntry, WorkspaceFile, WorkspaceInfo, WorkspaceRevision, WorkspaceChangeRow, StoredSession, StoredTurn, StreamChunk, UpdateCheck, UpdateDownload, UpdateInstallPrep, UpdateInstallResult, UpdateOutcome, DeltaPrepareResult } from './types'
 
 export interface ApiConfig { baseUrl: string; token: string }
 
@@ -84,7 +84,16 @@ export const api = {
     request<{ sessions: SessionBinding[]; lastSessionId: string | null; revision: number }>('/api/chat/sessions/bindings'),
   createSession: (title = '新会话', agent?: string) =>
     request<StoredSession>('/api/chat/sessions', { method: 'POST', body: JSON.stringify({ title, agent }) }),
+  renameSession: (id: string, title: string) =>
+    request<StoredSession>(`/api/chat/sessions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) }),
+  exportSession: (id: string) =>
+    request<SessionExport>(`/api/chat/sessions/${encodeURIComponent(id)}/export`),
+  importSession: (title: string | undefined, turns: StoredTurn[], agent: string) =>
+    request<StoredSession>('/api/chat/sessions/import', { method: 'POST', body: JSON.stringify({ title, turns, agent }) }),
   deleteSession: (id: string) => request<{ ok: boolean }>(`/api/chat/sessions/${id}`, { method: 'DELETE' }),
+  /** 退回某一轮之前：文件按账本恢复，消息截断；做不到的逐条返回。 */
+  undoAgent: (sessionId: string, anchor: number) =>
+    request<AgentUndoResult>('/api/agent/undo', { method: 'POST', body: JSON.stringify({ sessionId, anchor }) }),
   chatModels: () => request<ChatModels>('/api/chat/models'),
   /** 模型运行态：后端、是否可达、此刻驻留的清单、正在启动或关闭的那一份。 */
   runtime: () => request<RuntimeState>('/api/runtime'),
@@ -157,6 +166,8 @@ export const api = {
     request<ModelSourcesState>(`/api/sources/${id}`, { method: 'PUT', body: JSON.stringify(update) }),
   // 工作区面板：只读文件面与改动列表，路径边界与 agent 的写工具同一套
   workspaceInfo: () => request<WorkspaceInfo>('/api/workspace/info'),
+  /** 自动刷新轮询：revision 没变就不用拉目录/预览/变更。 */
+  workspaceRevision: () => request<WorkspaceRevision>('/api/workspace/revision'),
   workspaceTree: (path: string) =>
     request<{ entries: WorkspaceEntry[]; error?: string }>(`/api/workspace/tree?path=${encodeURIComponent(path)}`),
   workspaceFile: (path: string) =>
@@ -203,7 +214,7 @@ export async function takeInstallResult(): Promise<UpdateInstallResult | null> {
 }
 
 export async function streamChat(
-  body: { sessionId: string; model: string; content: string },
+  body: { sessionId: string; model: string; content: string; images?: import('./types').ChatImagePayload[] },
   onChunk: (chunk: StreamChunk) => void,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -229,35 +240,174 @@ export async function streamChat(
   }
 }
 
-export interface AgentStreamBody { sessionId: string; model: string; content: string; profile?: string; planOnly?: boolean; followPlan?: boolean }
+export interface AgentStreamBody { sessionId: string; model: string; content: string; profile?: string; planOnly?: boolean; followPlan?: boolean; images?: import('./types').ChatImagePayload[] }
 
-/** 任务代理的流：事件按顺序到达，界面只按 type 分派，不猜状态。 */
+/** SSE 帧 id：`<runId>:<seq>`；解析失败按无 id 处理。 */
+interface StreamFrameId { runId: string; seq: number }
+
+function parseStreamFrameId(raw: string): StreamFrameId | null {
+  const idx = raw.lastIndexOf(':')
+  if (idx <= 0) return null
+  const runId = raw.slice(0, idx)
+  const seq = Number(raw.slice(idx + 1))
+  if (!runId || !Number.isInteger(seq) || seq < 1) return null
+  return { runId, seq }
+}
+
+/** 整次调用（含重连）复用同一个请求幂等键；crypto 不可用时退化为时间戳 + 随机串。 */
+function newRequestId(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  } catch { /* 退化到下面的兜底 */ }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function abortError(): Error {
+  const err = new Error('已中止')
+  err.name = 'AbortError'
+  return err
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(abortError())
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort)
+  })
+}
+
+/** 断线重连退避序列；最多 6 次，序列耗尽后重复末位。 */
+const AGENT_RETRY_BACKOFF = [250, 500, 1000, 2000, 4000]
+const AGENT_MAX_RETRIES = 6
+
+/**
+ * 任务代理的流：事件按顺序到达，界面只按 type 分派，不猜状态。
+ *
+ * 断线重放（协议契约 v1 §5）：
+ * - 解析 `id:` 行（`<runId>:<seq>`），`seq <= lastSeq` 的帧直接丢弃；无 id 帧（`replay_gap` 提示）不推进游标；
+ * - 没收到终态（`done` / `error`）就 EOF、读取中断、连接被重置或收到 5xx/429，且不是用户主动 abort：有限退避重连——
+ *   已知 runId 走 `GET /api/agent/runs/{runId}/stream?after=<lastSeq>`，
+ *   尚未拿到 runId 时用同一 body 与同一 `X-Tianshu-Request-Id` 重发 POST；
+ * - 收到任意帧即重置退避；4xx 为确定性失败直接抛；`code === "run_expired"` 不再重试，直接向调用方报错；
+ * - 用户主动 abort 不触发重连。
+ */
 export async function streamAgent(
   body: AgentStreamBody,
   onEvent: (event: import('./types').AgentEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const headers = new Headers({ 'Content-Type': 'application/json', 'X-Tianshu-Token': config.token })
-  const res = await fetch(config.baseUrl + '/api/agent/stream', { method: 'POST', headers, body: JSON.stringify(body), signal })
-  if (!res.ok || !res.body) throw new Error(await res.text().catch(() => '任务代理不可用'))
-  const reader = res.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
+  const requestId = newRequestId()
+  let runId: string | null = null
+  let lastSeq = 0
+  let terminal = false
+  let retries = 0
+
+  const isAbort = (err: unknown): boolean => (err as Error)?.name === 'AbortError' || signal?.aborted === true
+
   while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split('\n')
-    buffer = lines.pop() ?? ''
-    for (const line of lines) {
-      const trimmed = line.trim()
-      if (!trimmed.startsWith('data:')) continue
-      const payload = trimmed.slice(5).trim()
-      if (!payload) continue
+    if (signal?.aborted) throw abortError()
+
+    let reader: ReadableStreamDefaultReader<Uint8Array>
+    let retryable = false
+    let fatalError: Error | null = null
+
+    try {
+      const headers = new Headers({ 'Content-Type': 'application/json', 'X-Tianshu-Token': config.token })
+      let res: Response
       try {
-        onEvent(JSON.parse(payload) as import('./types').AgentEvent)
-      } catch { /* 单帧解析失败不影响后续帧 */ }
+        if (runId) {
+          res = await fetch(
+            `${config.baseUrl}/api/agent/runs/${encodeURIComponent(runId)}/stream?after=${lastSeq}`,
+            { headers, signal },
+          )
+        } else {
+          headers.set('X-Tianshu-Request-Id', requestId)
+          res = await fetch(config.baseUrl + '/api/agent/stream', { method: 'POST', headers, body: JSON.stringify(body), signal })
+        }
+      } catch (err) {
+        if (isAbort(err)) throw abortError()
+        retryable = true // 连接被重置 / 网络不可达等，计入重试预算
+        throw err
+      }
+
+      if (!res.ok) {
+        const text = await res.text().catch(() => '')
+        retryable = res.status === 429 || res.status >= 500
+        fatalError = new Error(text || `任务代理不可用（${res.status} ${res.statusText}）`)
+        throw fatalError
+      }
+      if (!res.body) {
+        fatalError = new Error('任务代理不可用')
+        throw fatalError
+      }
+      reader = res.body.getReader()
+
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let currentId: StreamFrameId | null = null
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          const lines = buffer.split('\n')
+          buffer = lines.pop() ?? ''
+          for (const line of lines) {
+            const trimmed = line.trim()
+            if (trimmed === '') { currentId = null; continue }
+            if (trimmed.startsWith('id:')) {
+              currentId = parseStreamFrameId(trimmed.slice(3).trim())
+              continue
+            }
+            if (!trimmed.startsWith('data:')) continue
+            const payload = trimmed.slice(5).trim()
+            if (!payload) continue
+            let event: import('./types').AgentEvent
+            try {
+              event = JSON.parse(payload) as import('./types').AgentEvent
+            } catch { continue }
+            // 去重：已收到的 seq 不重复上送；无 id 帧（replay_gap 提示）不推进游标
+            if (currentId) {
+              if (currentId.seq <= lastSeq) continue
+              lastSeq = currentId.seq
+              if (currentId.runId) runId = currentId.runId
+            }
+            retries = 0
+            onEvent(event)
+            if (event.type === 'done' || event.type === 'error') {
+              terminal = true
+              if (event.type === 'error' && event.code === 'run_expired') {
+                fatalError = new Error(event.text || '本次运行已过期，请重新发起')
+                retryable = false
+                throw fatalError
+              }
+            }
+          }
+        }
+      } catch (err) {
+        if (isAbort(err)) throw abortError()
+        if (fatalError) throw fatalError // run_expired 等终态错误，不重试
+        retryable = true // 读取中断：连接被 terminated / network error，保留 lastSeq/runId 进入退避
+        throw err
+      }
+    } catch (err) {
+      if (isAbort(err)) throw abortError()
+      // 4xx 确定性失败直接抛；其余可重试错误落入下面的退避重连
+      if (!retryable) throw fatalError ?? (err as Error)
     }
+
+    if (terminal) return
+    if (signal?.aborted) throw abortError()
+    if (retries >= AGENT_MAX_RETRIES) throw new Error('网络中断，多次重连后仍无法恢复任务流')
+    const wait = AGENT_RETRY_BACKOFF[Math.min(retries, AGENT_RETRY_BACKOFF.length - 1)]
+    retries += 1
+    await sleepAbortable(wait, signal)
   }
 }
 

@@ -1,0 +1,146 @@
+import { isValidElement, useDeferredValue, useEffect, useRef, useState, type ReactNode } from 'react'
+import ReactMarkdown, { type Components } from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import remarkBreaks from 'remark-breaks'
+import rehypeHighlight from 'rehype-highlight'
+import { Check, Copy } from 'lucide-react'
+
+/** 复制成功后在原位停多久；太长会挡住下一次操作，太短用户看不到反馈。 */
+const COPIED_MS = 1400
+
+const languageNames: Record<string, string> = {
+  bash: 'Bash', sh: 'Shell', shell: 'Shell', zsh: 'Shell',
+  c: 'C', cpp: 'C++', cs: 'C#', csharp: 'C#', css: 'CSS',
+  diff: 'Diff', go: 'Go', html: 'HTML', java: 'Java', js: 'JavaScript',
+  javascript: 'JavaScript', json: 'JSON', jsx: 'JSX', md: 'Markdown',
+  markdown: 'Markdown', php: 'PHP', ps1: 'PowerShell', powershell: 'PowerShell',
+  py: 'Python', python: 'Python', rb: 'Ruby', rs: 'Rust', rust: 'Rust',
+  sql: 'SQL', ts: 'TypeScript', tsx: 'TSX', typescript: 'TypeScript',
+  xml: 'XML', yaml: 'YAML', yml: 'YAML',
+}
+
+function languageLabel(className?: string) {
+  const match = /(?:^|\s)language-([\w+-]+)/.exec(className || '')
+  if (!match) return '代码'
+  const key = match[1].toLowerCase()
+  return languageNames[key] || key.toUpperCase()
+}
+
+function codeText(children: ReactNode): string {
+  if (typeof children === 'string' || typeof children === 'number') return String(children)
+  if (Array.isArray(children)) return children.map(codeText).join('')
+  if (isValidElement<{ children?: ReactNode }>(children)) return codeText(children.props.children)
+  return ''
+}
+
+/**
+ * 不开 rehype-raw 时，Markdown 里的原始 HTML 会变成 `raw` 节点，默认渲染器会把它丢掉。
+ * 这里把它改成纯文本：既不让 `<script>` 执行，也不让用户看到的示例凭空消失。
+ */
+function rehypeHtmlAsText() {
+  return (tree: unknown) => {
+    const walk = (node: any) => {
+      if (node?.type === 'raw' && typeof node.value === 'string') node.type = 'text'
+      if (Array.isArray(node?.children)) node.children.forEach(walk)
+    }
+    walk(tree)
+  }
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    // 有些 WebView 只在安全上下文里给 Clipboard API；老办法仍能在用户点击手势里工作。
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    let ok = false
+    try { ok = document.execCommand('copy') } catch { ok = false }
+    area.remove()
+    return ok
+  }
+}
+
+/** 代码块：语言标签、复制按钮、横向滚动。高亮由 rehype-highlight 在本地完成。 */
+function CodeBlock({ children }: { children?: ReactNode }) {
+  const codeRef = useRef<HTMLElement | null>(null)
+  const timerRef = useRef<number | null>(null)
+  const [copied, setCopied] = useState(false)
+  const code = isValidElement<{ className?: string; children?: ReactNode }>(children) ? children : null
+  const label = languageLabel(code?.props.className)
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+  }, [])
+
+  async function onCopy() {
+    const text = codeRef.current?.textContent ?? codeText(code?.props.children ?? children)
+    if (!text) return
+    if (await copyText(text)) {
+      setCopied(true)
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+      timerRef.current = window.setTimeout(() => setCopied(false), COPIED_MS)
+    }
+  }
+
+  return (
+    <div className="md-code">
+      <div className="md-code-head">
+        <span className="md-code-lang">{label}</span>
+        <button type="button" className={`md-code-copy ${copied ? 'copied' : ''}`} onClick={() => void onCopy()}
+          aria-label={copied ? '已复制代码' : '复制代码'} title={copied ? '已复制' : '复制代码'}>
+          {copied ? <Check /> : <Copy />}
+          <span>{copied ? '已复制' : '复制'}</span>
+        </button>
+      </div>
+      <pre>{code
+        ? <code ref={codeRef} className={code.props.className}>{code.props.children}</code>
+        : <code ref={codeRef}>{children}</code>}</pre>
+    </div>
+  )
+}
+
+const components: Components = {
+  // 不把远程图片直接加载进来：消息里一个 Markdown 图片就会向第三方发请求，和本机优先相冲。
+  img: ({ alt }) => <span className="md-image-blocked" title="为避免联网追踪，对话里的图片不自动加载">图片{alt ? `：${alt}` : '未加载'}</span>,
+  a: ({ href, children }) => {
+    const safe = href && /^(https?:|mailto:)/i.test(href)
+    return safe
+      ? <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>
+      : <span className="md-link-blocked">{children}</span>
+  },
+  pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+  code: ({ node, className, children, ...props }) => (
+    <code className={`md-inline-code ${className || ''}`.trim()} {...props}>{children}</code>
+  ),
+  table: ({ children }) => <div className="md-table-wrap"><table>{children}</table></div>,
+}
+
+/**
+ * 对话正文的 Markdown 渲染器。
+ * 只开 GFM 与本地高亮，不开 rehype-raw；原始 HTML 按文本处理，不用 CDN、不加载远程图片。
+ */
+export function MarkdownBody({ content, streaming = false }: { content: string; streaming?: boolean }) {
+  // 流式时每次 delta 都重排 Markdown；让 React 把解析降到后台，输入和滚动不被长回答拖住。
+  // 终稿不用 deferred，切换会话时不会短暂显示上一份内容。
+  const deferred = useDeferredValue(content)
+  const shown = streaming ? deferred : content
+  return (
+    <div className="md-body">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkBreaks]}
+        rehypePlugins={[rehypeHtmlAsText, [rehypeHighlight, { detect: false, ignoreMissing: true }]]}
+        components={components}
+        urlTransform={url => /^(https?:|mailto:)/i.test(url) ? url : ''}
+      >
+        {shown}
+      </ReactMarkdown>
+    </div>
+  )
+}

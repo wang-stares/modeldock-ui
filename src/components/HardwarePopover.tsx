@@ -1,14 +1,18 @@
 import { Cpu, HardDrive, MemoryStick, Monitor, X } from 'lucide-react'
 import type { HardwareProfile } from '../types'
+import { LIFT, useSurfaces } from '../motion/surface'
 
 function gb(bytes: number | null | undefined) {
   if (!bytes) return '—'
   return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`
 }
 
-export function HardwarePopover({ hardware, onClose }: { hardware: HardwareProfile | null; onClose: () => void }) {
+/** 设备信息浮层：入场 / 退场都走与换页同一条曲线；退场播完才从 DOM 卸载。 */
+export function HardwarePopover({ open, hardware, onClose }: { open: boolean; hardware: HardwareProfile | null; onClose: () => void }) {
+  const [setRef, present, leaving] = useSurfaces(open, { from: LIFT })
+  if (!present) return null
   return (
-    <div className="popover" role="dialog" aria-label="设备信息">
+    <div className="popover" role="dialog" aria-label="设备信息" ref={setRef(0)} inert={leaving}>
       <div className="popover-head">
         <div className="popover-title">设备信息</div>
         <button className="btn ghost icon sm" onClick={onClose} aria-label="关闭"><X /></button>

@@ -21,6 +21,7 @@ export function TitleBar({ page, agent, onAgent }: {
   agent: AgentProfileId
   onAgent: (next: AgentProfileId) => void
 }) {
+
   return (
     <header className="titlebar" data-tauri-drag-region>
       <div className="brand-mark" aria-hidden><BrandMark size={28} /></div>
@@ -43,7 +44,9 @@ export function TitleBar({ page, agent, onAgent }: {
         ))}
       </div>
       <div className="titlebar-spacer" data-tauri-drag-region />
-      <div className="titlebar-page">{labels[page]}</div>
+      <div className="titlebar-page">
+        <span className="page-label" key={page}>{labels[page]}</span>
+      </div>
       <WindowControls />
     </header>
   )

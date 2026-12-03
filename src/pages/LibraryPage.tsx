@@ -123,7 +123,7 @@ export function LibraryPage({ hardware, onHardware, jobs, toast }: {
     return () => window.clearTimeout(timer)
   }, [mode, query])
 
-  const activeJobs = jobs.filter(job => job.isRunning)
+  const activeJobs = jobs.filter(job => job.state === 0 || job.state === 4)
   const hasModel = hasChatModel || jobs.some(job => job.state === 1)
   const displayModels = useMemo(() => {
     if (mode === 'recommend') return []
@@ -140,15 +140,17 @@ export function LibraryPage({ hardware, onHardware, jobs, toast }: {
         if (!pick) throw new Error('这个模型没有可单独下载的 GGUF 档位')
       }
       if (!pick.hasChecksum) throw new Error('这个档位没有源端 SHA256，无法确认文件与源一致，已拒绝下载')
-      await api.startDownload(model.key, pick.fileName)
-      toast(`已开始下载 ${pick.quantization} · ${bytes(pick.sizeBytes)}`)
+      const job = await api.startDownload(model.key, pick.fileName)
+      if (job.state === 2) throw new Error(job.message || '下载被拒绝')
+      if (job.state === 4) toast(`已排队 ${pick.quantization} · ${bytes(pick.sizeBytes)}`)
+      else toast(`已开始下载 ${pick.quantization} · ${bytes(pick.sizeBytes)}`)
     } catch (e) {
       toast(e instanceof Error ? e.message : '下载启动失败')
     } finally { setBusyKey('') }
   }
 
-  function isRunning(fileName: string) {
-    return activeJobs.some(job => job.fileName === fileName)
+  function activeJob(fileName: string) {
+    return activeJobs.find(job => job.fileName === fileName)
   }
 
   const activeSources = sourceState?.sources.filter(source => source.ready) ?? []
@@ -173,7 +175,7 @@ export function LibraryPage({ hardware, onHardware, jobs, toast }: {
           <button className="btn primary" onClick={() => { if (mode === 'recommend') void loadRecommend(); else void loadAll(query, 1, false) }}>
             <RefreshCw />刷新目录
           </button>
-          {hwOpen && <HardwarePopover hardware={hardware} onClose={() => setHwOpen(false)} />}
+          <HardwarePopover open={hwOpen} hardware={hardware} onClose={() => setHwOpen(false)} />
         </div>
       </div>
 
@@ -265,9 +267,9 @@ export function LibraryPage({ hardware, onHardware, jobs, toast }: {
                   <span className={`chip ${rec.model.commercialUse ? 'success' : 'warn'}`}>{rec.model.commercialUse ? '可商用' : '商用需确认'}</span>
                   <span className="source">{rec.model.license}</span>
                   <span className="grow" />
-                  <button className="btn primary sm" disabled={busyKey === rec.model.key || isRunning(rec.variant.fileName)} onClick={() => void startDownload(rec.model, rec.variant)}>
-                    {busyKey === rec.model.key ? <Loader2 className="spin" /> : isRunning(rec.variant.fileName) ? <Loader2 className="spin" /> : <ArrowDownToLine />}
-                    {isRunning(rec.variant.fileName) ? '下载中' : '下载'}
+                  <button className="btn primary sm" disabled={busyKey === rec.model.key || !!activeJob(rec.variant.fileName)} onClick={() => void startDownload(rec.model, rec.variant)}>
+                    {busyKey === rec.model.key ? <Loader2 className="spin" /> : activeJob(rec.variant.fileName) ? <Loader2 className="spin" /> : <ArrowDownToLine />}
+                    {activeJob(rec.variant.fileName)?.state === 4 ? '排队中' : activeJob(rec.variant.fileName) ? '下载中' : '下载'}
                   </button>
                 </div>
               </article>
@@ -308,7 +310,7 @@ export function LibraryPage({ hardware, onHardware, jobs, toast }: {
                         setModels(prev => prev.map(m => m.key === model.key ? loaded : m))
                       } catch (e) { toast(e instanceof Error ? e.message : '拉取档位失败') }
                     }}>档位<ChevronRight /></button>
-                    <button className="btn primary sm" disabled={busyKey === model.key || (first ? isRunning(first.fileName) : false)} onClick={() => void startDownload(model)}>
+                    <button className="btn primary sm" disabled={busyKey === model.key || (first ? !!activeJob(first.fileName) : false)} onClick={() => void startDownload(model)}>
                       {busyKey === model.key ? <Loader2 className="spin" /> : <ArrowDownToLine />}下载
                     </button>
                   </div>

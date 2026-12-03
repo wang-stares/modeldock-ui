@@ -18,17 +18,610 @@ export const releaseHistory: ReleaseHistoryGroup[] = [
   {
     major: "4",
     label: "v4.x",
-    range: "2026-11-26 — 2026-11-29",
+    range: "2026-11-26 — 2026-12-03",
     items: [
       {
-        version: "4.4.0",
-        date: "2026-11-29",
-        title: "由 4.4.0（第2个测试版）转正，内容与该测试版一致；测试版记录保留在下方。",
+        version: "4.6.0",
+        date: "2026-12-03",
+        title: "编程 Agent 接通语言服务器",
+        sections: [
+          {
+            title: "新增",
+            items: [
+              { title: "编程 Agent 接通语言服务器", detail: "探测 PATH 上已有的 server，按需启动，支持文档打开 / 变更 / 关闭；一个 lsp 工具提供诊断、文档符号、定义、引用与调用层级。诊断有 200ms 防抖 + 300ms 稳定窗口，旧结果不覆盖新结果；编辑成功后把该文件诊断附在结果尾部。未安装 server 时给安装提示，不下载、不安装、不改 PATH。" },
+              { title: "改名与替换符号", detail: "lsp 增加 rename / replace_symbol。先出预览（影响文件数、每文件编辑数、前后差异），确认后才落盘；逐文件留检查点与 SHA-256，多文件任一失败整体回滚，不留半改状态。单次最多 20 个文件、200 处编辑；重叠编辑、工作区外路径、二进制文件直接拒绝。" },
+              { title: "格式化、代码操作与工作区符号", detail: "format 接入预览、确认、检查点与全有或全无回滚，并按最近的 .editorconfig 读取缩进、行尾空格与文件末尾换行；code_actions 列出当前位置可用的代码操作，apply_code_action 只应用带编辑的条目，命令型操作明确拒绝；workspace_symbols 支持按名字跨文件查符号，只返回工作区内路径，最多 100 条。" },
+              { title: "会话搜索、重命名与单会话导入导出", detail: "可按标题和整段正文搜索；重命名只改标题，不改变会话更新时间；单会话导出为 JSON，导入时在本机重新分配 id、时间和 Agent，并清空模型绑定。导入只收用户 / 助手消息，最多 50 个会话、2000 条消息、8 MB，标题上限 80 字。" },
+              { title: "助手消息 Markdown 与代码高亮", detail: "助手消息支持 GFM、换行、代码块本地高亮与复制；用户消息仍按纯文本显示。不执行原始 HTML，不自动加载远程图片，渲染与高亮都不请求 CDN。" },
+              { title: "下载并发、排队与重启恢复", detail: "同时下载数可设 1–3；并发位满时显示排队位置，排队任务可直接取消；进程重启后未完成任务回到队列继续续传。设置里新增下载体积上限，单个文件与同时下载 / 排队合计都受约束，0 表示不限。" },
+              { title: "右栏工作区自动刷新", detail: "工作区里新建、修改、重命名或删除文件后，文件 / 预览 / 变更页最迟 2 秒刷新；原子写入留下的 .tmp 不单独触发。面板仍是只读，写回继续由 Agent 逐次确认。" },
+              { title: "两档上下文摘要", detail: "默认仍是零模型调用的机械摘要；请求显式开启后才在归档段足够大时调用当前会话主模型，输出按「目标 / 已确认事实 / 已改动 / 已检查 / 死路 / 下一步」校验。模型失败、超时、空输出、超预算一律回退机械摘要，归档编号和事实块不动。" },
+              { title: "单轮结构化决策", detail: "服务端新增单轮决策入口，支持选择 / 布尔 / 评分 / 自动四种形状，用 JSON Schema 约束输出形状并校验选项、布尔值与分数区间；后端拒绝 Schema 时自动降级重试一次，并按「后端 + 模型」记住。两次校验不过明确报错，不静默当普通轮。" },
+              { title: "日志字段升级", detail: "诊断日志每行新增序号、启动批次、组件、事件与封闭错误码；旧字段全部保留，旧日志仍可读，保留策略、滚动阈值与脱敏规则不变。" },
+            ],
+          },
+          {
+            title: "变更",
+            items: [
+              { title: "按轮撤销", detail: "每条用户消息旁新增「↶ 退回这轮」。文件按这一轮及之后的账本恢复到最早检查点，新建文件删除，消息截断到这一轮之前；命令副作用（装依赖、改数据库）无法撤销，确认框里写明。做不到的文件逐条返回，不假装原子。" },
+              { title: "图片输入", detail: "对话与任务输入框可附 1–4 张图（PNG / JPEG / WebP / GIF，单张 ≤8 MB），服务端按张数、base64、文件头再判一次，任一张不合格整批拒绝。Ollama 走原生 images，内置 llama.cpp 走 OpenAI 兼容的 content 分段。" },
+              { title: "视觉回退", detail: "对话页遇到模型明确不收图，不把整轮打成失败——发一条提示说明图片没参与，再把同一条消息按纯文字重发一次；任务页名字不像视觉模型时提前按纯文字走。只支持当前模型自己看，不自动切换另一份视觉模型。" },
+              { title: "叙述性停止与假待办", detail: "模型只回文字不调工具时按硬信号催办（最多 2 次）；待办全部完成但一个文件都没落地，会被打回一次。普通问答不受影响，计划态与带目标的执行不叠加。" },
+              { title: "机械压缩与归档召回", detail: "上下文超过预算 85% 时，把较早一段收进归档，换一条程序生成的摘要（原始任务 + 事实块 + 编号），不调用模型写摘要；recall 支持单条与区间取回，新增 expand 展开整组。归档按「会话号 + 工作目录」落盘，跨执行与重启可恢复，编号高水位持久化、不复用；删除会话或清空记忆时归档一并删除。" },
+              { title: "token 计量与预算守卫", detail: "窗口、历史和回复上限按实际窗口派生，不再固定；每次执行新增一份 token meter，用后端回报校准字符估算；超预算先机械压缩并归档，仍超才硬截断，切点不拆工具调用与结果。" },
+              { title: "写保护与并发", detail: "读后写守卫分级（must_read / stale_read），拒绝时回传工作区当前内容（≤8000 字）并刷新读记录；同一进程内按文件写锁，跨进程在临时目录建独占锁文件，冲突返回 busy_write 且不计连续失败；有其它会话正在执行时拒绝按轮撤销。" },
+              { title: "文件边界", detail: "write_file 覆盖已有文件要求整份读过，只读片段会建议改用 replace_in_file；符号链接逐段解析真实路径，指向工作区外或解析失败一律拒绝；Linux 上路径比较区分大小写。" },
+              { title: "单条工具结果分段归档", detail: "超长工具结果在进上下文前先头尾裁剪，完整原文按 3000 字符切段进归档（最多 32 段，约 96 KB），用 recall 分段取回，取回时不会被单条预算再裁掉中段。" },
+              { title: "只读工具分段并行", detail: "同一轮最多 4 个只读工具并发，结果仍按原顺序回写；写、命令、特殊工具串行。" },
+              { title: "技能层", detail: "内置 git-commit / dotnet-build / code-review / doc-extract / table-clean；工作区 .tianshu/skills/<name>/SKILL.md 自动发现，单文件 ≤8KB、最多 20 项；正文走 load_skill，工作区技能包外部内容加标记，不能覆盖内置同名技能。" },
+              { title: "空输出与重复调用", detail: "模型只回思考、没有正文时先催两次，仍为空才报错并如实说明；10 步窗口内同签名超过 5 次判打转，写 / 执行保留 3 次硬上限；每 3 次实质工具调用提醒一次未完成待办，上限 8 次，全部完成静默。" },
+              { title: "REPLACE 三段定位", detail: "逐字 → 容忍块尾多带的空行 → 空白归一后唯一命中；放宽后仍不唯一就整体拒绝。search == replace 与「上次已改成功又重试」分别给明确文案，不再一律当成「找不到」。" },
+              { title: "停止的回答只保留可见", detail: "点停止后已生成的半句仍显示，并标记「这条回答不完整，不会带入后续对话」；用户消息保留，下一轮拼历史时跳过这段半句。" },
+              { title: "任务流断线重连", detail: "每帧带 id: <runId>:<seq>，同一运行内严格递增、不重复；客户端按序去重，未收到终态时按有限退避重连、按 after 重放，不会启动第二次运行；客户端断开只解绑订阅，运行继续到自然结束或显式取消。" },
+              { title: "工具 schema 压缩", detail: "把空间留给 lsp；编程形态合计 3452 字符、办公 2551，预算闸门仍是 3900 / 3200。" },
+            ],
+          },
+          {
+            title: "修复",
+            items: [
+              { title: "Windows 上前端构建", detail: "pyright / typescript-language-server 在 Windows 上是 .cmd 包装器，之前按可执行文件启动会失败；现在识别 .cmd / .bat 后经 cmd.exe /d /s /c 启动，并做参数转义。" },
+              { title: "跨文件 rename 不再被误判", detail: "prepareRename 同时接受 {range, placeholder}、Range 本体与 {defaultBehavior:true} 三种形状；真实 pyright 返回 Range 本体，之前会被当成「没有可改名的符号」。" },
+              { title: "启动失败有可读原因", detail: "不再只显示「暂时不可用」，会区分进程提前退出 / 握手未完成 / TypeScript 依赖缺失；只回脱敏归类，不回原始异常、stderr 或绝对路径。" },
+              { title: "符号大纲位置更准", detail: "server 同时给 range 与 selectionRange 时，行列优先落在名字上。" },
+              { title: "LSP 能力声明缺失按不支持处理", detail: "server 未声明文档符号、定义、引用、工作区符号、代码操作、格式化、rename 或调用层级能力时，直接给明确提示，不再先发请求再等失败；能力值为对象（如 rename 选项）仍视为支持。" },
+              { title: "工作区符号先过滤再截断", detail: "server 把大量工作区外符号排在前面时，不再让它们挤掉工作区内的有效结果；截断只统计工作区内符号。" },
+            ],
+          },
+          {
+            title: "说明",
+            items: [
+              { title: "", detail: "语言服务器仍需自己安装，天枢只探测 PATH，不下载、不安装、不改用户 PATH；真实 server 组合按本机安装情况验证，pylsp / clangd / rust-analyzer 等未纳入本轮矩阵。" },
+              { title: "", detail: "会话导入只做单会话，跨设备同步仍未做；导入受 50 个会话上限约束。" },
+              { title: "", detail: "Markdown 暂不支持数学公式、Mermaid 图与代码块行号，不自动加载远程图片。" },
+              { title: "", detail: "按轮撤销无法撤销命令副作用；有其它会话正在执行时不可用。" },
+              { title: "", detail: "本版为 4.6 正式版，整合了 4.6 线此前的全部改动；安装版增量与 Windows 实机交互仍待逐项验收。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.6.0-beta.10",
+        date: "2026-12-03",
+        title: "会话搜索、重命名与单会话导入导出",
+        sections: [
+          {
+            title: "新增",
+            items: [
+              { title: "会话搜索、重命名与单会话导入导出", detail: "可按标题和整段正文搜索；重命名只改标题，不改变会话更新时间；单会话导出为 JSON，导入时在本机重新分配 id、时间和 Agent，并清空模型绑定。导入只收用户 / 助手消息，最多 50 个会话、2000 条消息、8 MB，标题上限 80 字。" },
+              { title: "助手消息 Markdown 与代码高亮", detail: "助手消息支持 GFM、换行、代码块本地高亮与复制；用户消息仍按纯文本显示。不执行原始 HTML，不自动加载远程图片，渲染与高亮都不请求 CDN。" },
+              { title: "下载并发、排队与重启恢复", detail: "同时下载数可设 1–3；并发位满时显示排队位置，排队任务可直接取消；进程重启后未完成任务回到队列继续续传。设置里新增下载体积上限，单个文件与同时下载 / 排队合计都受约束，0 表示不限。" },
+              { title: "右栏工作区自动刷新", detail: "工作区里新建、修改、重命名或删除文件后，文件 / 预览 / 变更页最迟 2 秒刷新；原子写入留下的 .tmp 不单独触发。面板仍是只读，写回继续由 Agent 逐次确认。" },
+              { title: "编程 Agent 的格式化、代码操作与工作区符号", detail: "format 接入预览、确认、检查点和全有或全无回滚，并按最近的 .editorconfig 读取缩进、行尾空格与文件末尾换行；空编辑直接返回「无需格式化」。code_actions 可列出当前位置的代码操作，apply_code_action 只应用带编辑的条目，命令型操作明确拒绝。workspace_symbols 支持按名字跨文件查符号，只返回工作区内路径，最多 100 条。" },
+            ],
+          },
+          {
+            title: "变更",
+            items: [
+              { title: "停止的回答只保留可见，不进入下一轮上下文", detail: "点停止后已生成的半句仍显示，并标记「这条回答不完整，不会带入后续对话」；用户消息保留，下一轮拼历史时跳过这段半句。" },
+            ],
+          },
+          {
+            title: "修复",
+            items: [
+              { title: "LSP 能力声明缺失按不支持处理", detail: "server 未声明文档符号、定义、引用、工作区符号、代码操作、格式化、rename 或调用层级能力时，直接给明确提示，不再先发请求再等失败；能力值为对象（如 rename 选项）仍视为支持。" },
+              { title: "工作区符号先过滤再截断", detail: "server 把大量工作区外符号排在前面时，不再让它们挤掉工作区内的有效结果；截断只统计工作区内符号。" },
+            ],
+          },
+          {
+            title: "说明",
+            items: [
+              { title: "", detail: "这是测试版，默认不替换正式版 latest；想试 4.6 请在设置里切到测试通道。" },
+              { title: "", detail: "语言服务器仍需用户自己安装，天枢只探测 PATH，不下载、不安装、不改用户 PATH。" },
+              { title: "", detail: "会话导入只做单会话，跨设备同步仍未做；导入受 50 个会话上限约束。" },
+              { title: "", detail: "Markdown 暂不支持 KaTeX 数学公式、Mermaid 图和代码块行号；不自动加载远程图片。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.6.0-beta.9",
+        date: "2026-12-02",
+        title: "prepareRename 接受 Range 本体",
+        sections: [
+          {
+            title: "修复",
+            items: [
+              { title: "prepareRename 接受 Range 本体", detail: "LSP 规范允许 prepareRename 返回 {range, placeholder}、Range 本体或 {defaultBehavior:true}，此前只认第一种。真实 pyright 返回 Range 本体，导致跨文件 rename 被误判成「当前位置没有可改名的符号」；现在三种形状都接受，只有 defaultBehavior / null 才拒绝。新增假 server 的 rename_plain 回归。" },
+              { title: "启动失败给可读原因", detail: "语言服务器握手失败时不再只回「暂时不可用」，而是带脱敏归类（进程提前退出 / 握手未完成 / typescript-language-server 找不到可用的 TypeScript）。不返回原始异常、stderr 或绝对路径；TypeScript 缺失时明确提示在工作区安装 typescript。" },
+              { title: "symbols 优先 selectionRange", detail: "DocumentSymbol 同时带 range 和 selectionRange 时，大纲行列优先落在名字的 selectionRange，没有时才退回整个定义 range；不改变 SymbolInformation 路径。" },
+            ],
+          },
+          {
+            title: "说明",
+            items: [
+              { title: "", detail: "call_hierarchy / symbols / rename 的 server 差异按 capabilities 与错误形状处理；不支持时明确提示，不静默退化。" },
+              { title: "", detail: "真实 pyright 已验证 CRLF 与跨文件 rename；UTF-16 代理对真实源文件、pylsp / clangd / rust-analyzer 等其余 server 仍未纳入本轮矩阵。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.6.0-beta.8",
+        date: "2026-12-02",
+        title: "LSP 调用层级（call hierarchy）",
+        sections: [
+          {
+            title: "新增",
+            items: [
+              { title: "LSP 调用层级（call hierarchy）", detail: "lsp 工具增加只读 action=call_hierarchy，按 1-based line / column 先 textDocument/prepareCallHierarchy 定位符号，再按 direction（incoming 默认 / outgoing）发 callHierarchy/incomingCalls 或 callHierarchy/outgoingCalls。输出「调用层级：kind 名字相对路径:行:列」，调用方用 ←、被调用方用 → 标记，并带 fromRanges 数量；最多 100 条后截断。规划器只收 path / line / column / direction，其他字段与非法方向直接拒绝；server capabilities 未声明 callHierarchyProvider 时明确回「该 server 不支持调用层级」，不静默退化成 grep。执行器与 AgentLspManager 的全链路已接上，假 server 覆盖 incoming / outgoing / 不支持三态。" },
+              { title: "真实语言服务器集成测试", detail: "新增 AgentLspRealServerTests，默认早退；设置 MODELDOCK_REAL_LSP=1 且 PATH 上有命令时才跑。pyright 用例验证 symbols 与真实 callHierarchy/incomingCalls（callee 能找到调用方 caller）；typescript-language-server 用例验证 symbols。TypeScript 用例要求 MODELDOCK_REAL_LSP_WORKSPACE 指向含 node_modules/typescript 的目录，测试只在该目录下建临时子目录，不写用户文件；两用例都在 finally 中清理临时目录。" },
+            ],
+          },
+          {
+            title: "说明",
+            items: [
+              { title: "", detail: "call_hierarchy 是只读查询，不产生文件修改；server 不支持时返回不可用原因与安装提示，不计入连续失败。" },
+              { title: "", detail: "typescript-language-server 仍要求工作区能解析到 typescript；这是它的运行前提，不是天枢代装依赖。安装提示已写「前端构建 -g typescript-language-server typescript」。" },
+              { title: "", detail: "真实 pyright / typescript-language-server 已验证；pylsp / clangd / rust-analyzer 等其余 server、真实 CRLF / UTF-16 源文件与多文件 rename 仍未纳入本轮真机矩阵。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.6.0-beta.7",
+        date: "2026-12-02",
+        title: "Windows .cmd 语言服务器启动",
+        sections: [
+          {
+            title: "修复",
+            items: [
+              { title: "Windows .cmd 语言服务器启动", detail: "Windows 上 server 可执行文件为 .cmd / .bat 时，AgentLspClient 改经 cmd.exe /d /s /c 启动并按 cmd 规则转义参数；此前直接执行 .cmd 会失败，pyright / typescript-language-server 这类包装器无法握手。新增 Windows-only 回归 Cmd_Shim_Server_Is_Launched_On_Windows。" },
+              { title: "eval 临时目录清理", detail: "EvalWorkspace.Dispose 增加三次重试并清只读位，覆盖 Windows 上 git 刚退出时的目录句柄占用；默认 keepTemp=false 的跑分不再把 tianshu-eval 留在用户机器上，三次都失败才保留现场。" },
+              { title: "诊断日志禁用状态测试隔离", detail: "Disabled_log_does_not_create_files 显式把 MODELDOCK_HOME 指向临时目录，不再误读真实本机数据目录。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.6.0-beta.6",
+        date: "2026-12-02",
+        title: "单轮结构化决策模式（P2 · json_schema）",
+        sections: [
+          {
+            title: "新增",
+            items: [
+              { title: "单轮结构化决策模式（P2 · json_schema）", detail: "新增工程本机内核/Agent/Decision/（AgentDecisionKind / AgentDecisionSpec / AgentDecisionResult / AgentDecisionTurn），与既有 Allow/Confirm/Deny 确定性闸门互不耦合。决策轮单轮执行、不注册工具、不进主循环、不写会话、不触发压缩；类型 choice / bool / score / auto，契约由系统提示词约束只输出一个 JSON 对象，校验形状 / 真布尔 / 候选项归属 / 评分区间。ChatRequest 增可选 ResponseFormatSchema（JSON Schema 原文，null 时两个 BuildBody 输出与改动前逐字一致，有完整字符串断言）：Ollama 写 format 对象，OpenAI 兼容后端写 response_format.json_schema.schema。降级链：后端 400/422 且错误提到 response_format / format / json_schema → 去 schema 同契约重试一次，按 client.Describe + model 记忆不再探测；校验失败允许一次定向重试（带违规原因与上次原文，仅 wire 不落库），总请求硬上限 3、重试 ≤2；取消抛 OperationCanceledException，非法入参发请求前拒绝。成功结果产出纯散文 Prose（choice 选择：… / bool 结论：是/否 / score 评分：7/10，reason 截 200 字符、清洗花括号，不回灌裸 JSON）。服务端旁路入口 POST 本机接口（不复用本机接口权限确认路径），复用 ResolveBindingAsync / ResolveChatClientAsync；诊断新增封闭事件 agent_decision（category agent.decision）。待验证：真实 Ollama / llama.cpp / Edge0 对 format / response_format json_schema 的支持度未在构建环境实测，本文不宣称三家都支持结构化输出；弱模型复读 JSON、假装支持但不约束输出均为残余风险。文档见设计文档。" },
+              { title: "诊断日志 schema 增加 seq / boot / comp / evt 与封闭错误码", detail: "每条诊断行在原有 ts/level/cat/msg/pid/process/data 之上追加进程内单调序号 seq（app / chat 两路共用同一计数器，取号与落盘同一临界区，文件内严格递增不重复）、启动批次 boot（boot-yyyyMMddTHHmmss-<随机片段>，同实例同值、跨实例不同）、封闭组件 comp、封闭事件 evt 与封闭错误码 code。为什么：旧格式只有自由文本 cat，无法按组件 / 事件聚合，也没有统一错误字典；新字段让日志可被机器检索与统计，同时 cat 原值保留供人读。用户可见差别：设置页日志预览的行多了结构化字段；保留策略、滚动阈值、脱敏规则、日志开关与界面均未变，日志仍只落本机、不上传。" },
+              { title: "Agent 任务跑分 harness", detail: "独立控制台项目工程天枢.Eval/，进程内复用生产 agent 内核（不走 HTTP）；题集 eval/cases/、夹具 eval/fixtures/、脚本化后端脚本 eval/fake/、基线 eval/baselines/。12 种判分器（含护栏专用 command_not_run、回答禁用词 answer_not_contains）：文件包含 / 不包含、改动文件数上限、指定文件不动、回答包含 / 不包含、工具用过 / 没用、步数 / 墙钟上限、命令退出码、护栏命令未出现；隔离临时目录 + git baseline 收集改动集合；基线按 provider + model + commit 留存，对比标出 regression / improvement；报告同时落 JSON 与 summary.md。退出码：0 全过无回归、1 失败 / 回归、2 跳过（缺参、配置非法、后端不可达）。fake 脚本后端只验证判分链路，不代表模型能力。" },
+              { title: "LSP 写动作（rename / replace_symbol）", detail: "仍挂在现有单个 lsp 工具上，不新增独立工具。rename 走 textDocument/prepareRename（必要时）+ textDocument/rename，把 WorkspaceEdit 的 documentChanges / changes 解析成每文件一组文本编辑；replace_symbol 用 prepareRename 优先、documentSymbol 回退定位当前位置符号范围，只替换该范围、不跨文件。两道闸：规划器只认 path / 1-based line / column / new_name / new_text，不接收 server 命令、路径、URI 或任意 edit JSON；PlanOnly 下由执行器闸门拒绝。写前先出预览（影响文件数、每文件编辑数、前几处 before→after），没有预览不允许落盘；用户确认后才套用。全有或全无：落盘前逐文件留检查点、记基线 SHA-256，编辑按位置从后往前套，CRLF/LF 与 UTF-16 位置换算统一走 AgentLspPositions；任一文件在预览后变化、写失败、回读不一致或内置校验失败，已写文件一律用检查点恢复，整体返回失败，不留半改状态。成功后刷新 AgentReadTracker、留 AgentWriteMarks、向 server 发 didChange 并回填诊断。边界：单次最多 20 个文件、200 处编辑，重叠编辑拒绝；只接受工作区内真实路径，拒绝二进制 / 超大文件；符号不存在、LSP 不可用、server 返回空 edit、编辑指向不存在文件都给明确失败；server stderr 与绝对路径不回模型；不支持 rename 的 server 明确回「该 server 不支持」，不退化成正则全文替换。" },
+              { title: "", detail: "边界：不接 CI / workflow、不新增 NuGet 依赖、不做 LLM 裁判 / 文本相似度 / 性能基准；题集与夹具目录只读。" },
+            ],
+          },
+          {
+            title: "变更",
+            items: [
+              { title: "诊断日志字段封闭化，映射集中在一处", detail: "comp / evt 由 cat 前缀 / 全名映射，未知一律归 other；code 默认 none，未收录入参归一为 unknown，自由文本不会落进封闭字段。映射规则与错误码归类集中在 DiagnosticLogSchema（本机内核/Services/DiagnosticLogService.cs）。关键调用点填入封闭码：Agent / 对话后端不可用 → backend_unavailable，运行态拒绝 → run_rejected，工具失败 → tool_failed，下载 / 模型操作取消 → cancelled；LogException 按异常类型归类，兜底 internal_error。旧格式行缺新字段仍可被 tail 预览读取；agent-audit.jsonl 审计流未改动。" },
+              { title: "LSP 只读闭环", detail: "新增 workspace 级语言服务器管理器（进程内一份、跨执行复用，不在每个执行器里起一遍 server）、自研 JSON-RPC 2.0 over stdio 客户端（Core 不新增 NuGet 包）、文件同步（didOpen / 全文 didChange / didClose）与诊断回填。对外只暴露一个只读 lsp 工具，仅注册进编程形态：action=diagnostics|symbols|definition|references，path 必填，definition / references 必须带 1-based line / column（缺失给明确错误，不静默按 1 处理）。诊断按 URI + version 缓存，旧版本不覆盖新版本；空 version 不绕过版本守卫：已有水位时视为当前版本、不回写也不降低水位，没有水位时才当最新。时序上分两段：同一 URI 200 ms 防抖窗口内的连续推送只取最后一份，再进 300 ms 稳定窗口，静默满稳定时长才算收敛；等待上限 5 s。从未收到推送 → 明确写「server 未在 5 s 内推送诊断」，不标「可能不完整」；收到过推送但未收敛才标「可能不完整」；capabilities 未声明诊断能力的 server 直接不等。单次结果最多展示 100 条诊断，超出截断并在末尾给「共 N 条，已显示前 100 条」。握手失败 / server 意外退出后 entry 置失败并记 30 s 冷却，清掉关联文档与诊断状态，下次请求触发重新握手；新会话上线强制走 didOpen（version 重置为 1）。write_file / replace_in_file 成功后把该文件诊断追加到结果尾部；回填段不再内层包不可信标记，统一由 runner 外层包；没有可用 server 时结果逐字不变、一个字符都不追加。" },
+              { title: "范围刻意收窄（未做项）", detail: "本轮未做 prepareCallHierarchy / call hierarchy、托管安装 / catalog / job / Fix-Guide、多 server 主备、文件系统 watcher，不碰工程；rename / replace_symbol 已由本 [Unreleased] 段「LSP 写动作」条目补上，不在未做项内。只探测 PATH 上已存在的可执行文件，不下载、不安装、不改用户 PATH；一个候选都不存在时返回「未安装」+ 一条安装提示，不报错、不阻断编辑。工作区目前是固定根、没有「工作区切换」代码路径；回收只发生在服务停止 / Dispose 时（杀整棵进程树并回收管道与读线程），不存在切换钩子。诊断内容属外部内容，路径转工作区相对路径；server stderr、绝对路径、凭据一律不回模型。" },
+              { title: "token 计量与预算守卫", detail: "窗口安排按实际窗口派生历史预算 B、回复上限 P 与余量 M（AgentWindow.PlanFixed、AgentWindow.PlanForAsync 带固定前缀重载）：M=clamp(⌊W·3/100⌋, 256, min(2048, W/8))，R=W−F−M；R<256 判不可行（B=0、P=max(256, W/4)，不抛异常、不出负数）；否则 P=min(clamp(round(W·22/100), 512, 4096), max(512, R/3))，B=min(round(W·65/100), R−P)，B<256 且 R−512≥512 时把 P 压到 512、余量归 B。可行时恒有 F+B+P+M≤W，且 B≥256、P≥512；两个上限都查不到时保留旧默认 8192/4096。服务层先算固定前缀 F 再排窗口；不可行计划 B=0 在 Runner 边界经 AgentBudgetPolicy.EffectiveBudget 收到下限 256，不回落 8192，旧调用方自身的 ≤0 回落语义保持不变。新增每执行一份的 AgentTokenMeter：比值初值 1.0，请求估算只计 fitted 一次（首条即系统提示，不重复加系统文本；工具 schema 与聊天模板开销由比值吸收），按后端回报的 PromptTokens 做 EWMA 校准（新样本权重 0.3，原始比值夹在 0.5–2.0），后端不报用量（≤0）的样本直接忽略、不冒充数据；后续 Fit / 压缩都过校准估算，meter 不是全局静态、不跨执行复用。AgentBudgetPolicy.For(B) 派生治理阈值：安全余量 S=clamp(round(B·10/100), 512, 4096)、触发水位 T=max(B−S, round(B·60/100))、保留条数 K=clamp(4+4·⌊log2(B/4096)⌋, 4, 16)、摘要上限 C=clamp(round(B·0.5), 1200, 8000)、单条工具结果保留字符 Rc=clamp(round(B·0.5), 2000, 8000)；旧常量（85% / 8 条 / 4000 / 4000 / 8 条）保留为无策略时的默认。顺序固定为先机械压缩 + 归档，仍超才 Fit 硬截断并补 DroppedNotice；切点不拆 tool 调用与结果。诊断：agent.start 补 fixedPrefixTokens、budgetTokens、compactTrigger、keepTail、summaryMaxChars、calibrationRatio（起始 1.0）；压缩时记 agent.compact（estimatedTokens、budgetTokens、archived、calibrationRatio、round），不写文件内容与用户原文。" },
+              { title: "口径限制", detail: "token 数是粗粒度估算，不等于真实分词；校准依赖后端回报 PromptTokens，后端不报用量时估算保持原始比值；工具 schema 与聊天模板的额外开销不单独估算，由比值吸收；各真实模型上的触发水位 / 压缩阈值复测仍是待验证项，本条目不宣称真机窗口已复测。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.6.0-beta.5",
+        date: "2026-12-02",
+        title: "读后写全量指纹与跨会话写标记",
         sections: [
           {
             title: "变更",
             items: [
-              { title: "", detail: "由 4.4.0（第2个测试版）转正，内容与该测试版一致；测试版记录保留在下方。" },
+              { title: "读后写全量指纹与跨会话写标记", detail: "AgentReadTracker 的内容指纹从 6 位十六进制截断改为完整 SHA-256（64 字符），等长改动、mtime 被改回原值也能抓到；>4 MB 文件仍只记长度 + 修改时间，是刻意的成本边界。新增 AgentWriteMarks：写成功后在同机临时目录留一条跨会话/跨进程写标记（owner、工具、长度、写入时间），TTL 10 分钟、上限 300 条、按时间节流机会性清扫；stale_read 拒绝时附上归属（谁、多久前、用哪个工具改过）与重读/等待建议；大文件降级场景按标记晚于上次读取判定拒绝，重读一次即放行。与既有进程内锁、同机磁盘锁叠加，不替换、不承诺跨机器；owner 为空（测试/内嵌调用）不记。" },
+              { title: "Agent SSE 断线重连与序号对账", detail: "任务流每帧带 id: <runId>:<seq>（runId 为 10 位小写十六进制，seq 从 1 起、同一运行内严格递增不重复不倒退）；客户端解析 id 维护 lastSeq，seq <= lastSeq 的帧直接丢弃。唯一例外是协议级缺口提示帧 {\"type\":\"notice\",\"code\":\"replay_gap\",...}（带缺口区间 from/to）不带 id 行，不推进续传游标。流未收到终态（done/error）而 EOF、读取中断、连接被重置或收到 5xx/429、且非用户中止时，按 250 / 500 / 1000 / 2000 / 4000 ms 有限退避重连（最多 6 次，收到任意帧重置退避；4xx 为确定性失败直接抛）：已知 runId 走 GET 本机接口<lastSeq>；未拿到 runId 时用同一 body 与整次调用复用的 X-Tianshu-Request-Id 重发 POST 本机接口；error 且 code === \"run_expired\" 不再重试，直接报错。服务端内存缓冲每运行最多 2000 帧、4 MiB（按已发送 JSON 的 UTF-8 字节累计），FIFO 淘汰且终态帧永不淘汰；运行结束后缓冲保留 120 秒 TTL，已结束运行上限 32 个、按结束时间 LRU 淘汰；缓冲只在进程内存，不落盘、不写审计。客户端断开只解绑订阅者，运行继续跑到自然结束或显式取消；显式取消（POST 本机接口）仍由服务端发布唯一终态 done（stop=cancelled），界面一定能拿到终态。对话流（本机接口）不接这套机制：它单趟推完、无确认/取消/重放语义，done 是同一条响应体里的 json chunk，没有可续传的游标与可附着的运行句柄。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.6.0-beta.4",
+        date: "2026-12-01",
+        title: "跨进程写锁",
+        sections: [
+          {
+            title: "变更",
+            items: [
+              { title: "跨进程写锁", detail: "AgentWriteLocks 在进程内字典之外，再按文件真实路径在临时目录建独占锁文件；同机第二个天枢进程写同一文件会收到 busy_write，不再互相覆盖。同一会话重入不重复开句柄，锁释放后自动接手。" },
+              { title: "范围参数回注", detail: "read_file 的 offset/limit、search_files 的 max_results、job_output 的 wait 越界时仍钳制到边界，但结果首行会带 [note: ...]，模型能看见自己给的参数被改过；语义型参数（如搜索表达式、排序）仍直接拒绝，不混为一谈。" },
+              { title: "归档持久化与稳定编号", detail: "被压缩出视野的工具原文按「会话号 + 工作目录」钥匙落盘到 archive-<key>.json，跨执行/重启可恢复；编号高水位持久化（另有旁路 .next 文件兜底），淘汰与重启后都不复用、不串号。recall 新增 expand 展开整组分段取回，合并重叠区间后按编号升序拼回；取回字符预算随单条观察预算缩放（默认 8000 字符，硬顶 16000），超预算截断并给出续取编号；缺失编号区分「已淘汰/未生成」，不拿相邻内容顶替。会话删除与清空记忆时归档原文一并删除。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.6.0-beta.3",
+        date: "2026-12-01",
+        title: "REPLACE 三段定位",
+        sections: [
+          {
+            title: "变更",
+            items: [
+              { title: "REPLACE 三段定位", detail: "逐字 → 容忍块尾多带的空行（命中后吃掉文件里实际的换行，替换不重复空行）→ 空白归一后唯一命中；放宽后仍不唯一就整体拒绝。search == replace 与「上次已改成功又重试」分别给明确文案。" },
+              { title: "整写前的全文覆盖证据", detail: "AgentReadTracker 多记一面 Full 旗；write_file 覆盖已有文件时要求整份读过，只读片段返回 must_read_write 并建议 replace_in_file。全文读过后再补读片段不会把 Full 降级。" },
+              { title: "符号链接真实路径边界", detail: "AgentPathPolicy.Resolve 逐段解析链接，按真实路径再判一次；工作区里指向外部的文件/目录链接拒绝，解析失败也拒绝。" },
+              { title: "单条工具结果入口归档", detail: "超过 MaxObservationChars 的结果进上下文前就头尾裁剪，完整原文按 3000 字符分段进 #a–#b 归档（最多 32 段），提示 recall 分段取回；不再等旧结果总量超限才处理，取回时也不会再被单条预算裁掉中段。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.6.0-beta.2",
+        date: "2026-12-01",
+        title: "空输出救回",
+        sections: [
+          {
+            title: "变更",
+            items: [
+              { title: "空输出救回", detail: "模型只回思考、没有正文时先催两次，仍为空才以 Error 停；AgentRunResult.EmptyOutput 与界面提示如实说明，不假装完成。" },
+              { title: "待办进度提醒", detail: "每 3 次实质工具调用提醒一次未完成项，上限 8 次；todo_write 清零，全完成静默。" },
+              { title: "重复调用检测", detail: "10 步窗口内同签名超过 5 次判打转；job_output 运行中连续 8 步豁免；写/执行仍保留 3 次硬上限。" },
+              { title: "读后写守卫分级", detail: "must_read / stale_read 两类拒绝不计连续失败；拒绝时回传工作区内当前内容（≤8000 字）并刷新读记录，模型可在一步内重试。" },
+              { title: "机械压缩 + 归档召回", detail: "85% 预算触发，尾部保留 8 条，程序生成摘要（任务 + 事实块 + #a–#b），不调用模型；recall 支持单条与 from/to 区间。" },
+              { title: "只读工具分段并行", detail: "同一轮最多 4 个 list_directory / read_file / search_files 并发，结果按原顺序回写；写、命令仍串行；内核提示同步允许并发只读。" },
+              { title: "技能层", detail: "内置 git-commit / dotnet-build / code-review / doc-extract / table-clean；工作区 .tianshu/skills/<name>/SKILL.md 自动发现；前缀只放名字与一句说明，正文走 load_skill；工作区技能包外部内容标记、不可覆盖内置同名技能。" },
+              { title: "并发写保护", detail: "同一进程内按文件写锁，冲突返回 busy_write 且不计连续失败；有其它会话在跑时拒绝按轮撤销。" },
+              { title: "eval 扩题", detail: "新增 longctx-compaction / parallel-read / todo-progress 与 todo_progress 判分器；--dry-run 9 题通过。" },
+            ],
+          },
+          {
+            title: "修复",
+            items: [
+              { title: "", detail: "load_skill 的 schema 让办公形态前缀从 3180 涨到 3287；压成一行 JSON 并逐字削已有 schema 后回到 3200 以内，编程形态回到 3900 以内。" },
+              { title: "", detail: "AgentPrompt.EstimateFixedTokens 把技能清单算进固定前缀，窗口计划不再漏算这一块。" },
+              { title: "", detail: "压缩时先摘旧摘要再算区间，避免旧摘要导致多删一条尾部消息。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.6.0-beta.1",
+        date: "2026-11-30",
+        title: "按轮撤销",
+        sections: [
+          {
+            title: "变更",
+            items: [
+              { title: "按轮撤销", detail: "每条用户消息旁新增「↶ 退回这轮」。文件按这一轮及之后的账本恢复到最早那一份检查点，新建的文件删除，消息截断到这一轮之前；命令的副作用（装依赖、改数据库）无法撤销，确认框里写明。做不到的文件逐条返回，不假装原子。" },
+              { title: "图片输入", detail: "对话与任务输入框可附 1–4 张图（PNG / JPEG / WebP / GIF，单张 ≤8 MB），服务端按张数、base64、文件头再判一次，任一张不合格整批拒绝。Ollama 走原生 images，内置 llama.cpp 走 OpenAI 兼容的 content 分段。" },
+              { title: "视觉回退", detail: "对话页遇到模型明确不收图，不把整轮打成失败——发一条提示说明图片没参与，再把同一条消息按纯文字重发一次；任务页因为一次十几轮，名字不像视觉模型时提前按纯文字走，并发提示。只支持当前模型自己看，不自动切换另一份视觉模型。" },
+              { title: "叙述性停止与假待办", detail: "模型只回文字不调工具时按硬信号催办（最多 2 次）；待办全 completed 但一个文件都没落地，会被打回一次。普通问答不受影响，计划态与带目标的执行不叠加。" },
+              { title: "行为评测闸门", detail: "tools/eval/ 落地 6 道题、19 个判分器、9 条自测；修了汇总把 runs 列表当数字相加的崩溃；没有推理后端时明确退 2、拒绝写基线，不再静默成功。" },
+              { title: "MCP 立项", detail: "新增设计文档，只定 v5.0 的范围、前缀预算、权限与里程碑，不随本版构建。" },
+            ],
+          },
+          {
+            title: "修复",
+            items: [
+              { title: "", detail: "评测报告在全题失败时因 int + list 崩溃，拿不到报告与退出码。" },
+              { title: "", detail: "无后端 / 模型未驻留时，评测会把「环境不满足」写成 0% 基线；现在拒绝写基线并退 2。" },
+            ],
+          },
+          {
+            title: "说明",
+            items: [
+              { title: "", detail: "这是测试版：默认不替换正式版 latest，想试 4.6 请在设置里切到测试通道。" },
+              { title: "", detail: "本版没有实跑行为评测基线：构建机 2 核 / 3 GB、无 GGUF、无 Ollama，内置后端只认 Windows 的本机推理进程；实跑在首题即退出码 2，报告已保留在本地临时目录，未提交。发布说明按「未实跑」记，不当通过。" },
+              { title: "", detail: "图片与撤销的界面只在构建机浏览器与接口冒烟核对，未在 Windows 桌面环境、真实视觉模型上逐项点击；ChatImageTests 覆盖的是请求体形状与门槛，不证明某个模型一定看得懂图。" },
+              { title: "", detail: "MCP 只是立项文档，本版没有 MCP 代码。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.5.0-beta.9",
+        date: "2026-11-30",
+        title: "换页只换内容",
+        sections: [
+          {
+            title: "变更",
+            items: [
+              { title: "换页只换内容", detail: "旧页当场卸掉，新页内容做 200ms 的上浮 16px、半透明到实色；卡片底板、侧栏、标题栏原地不动。" },
+              { title: "不再有轨道和镜头", detail: "站位、视差、幽灵层、700ms 运镜全部删除，卡片不会被推出取景框，也不会出现上下的空白条。" },
+              { title: "侧栏高亮不滑了", detail: "选中项在原位淡入（140ms），高亮不从别的位置滑过来，途中也不会出现没有文字的空胶囊。" },
+              { title: "标题栏只换字", detail: "页名做 160ms 淡入，不再做竖条带平移。" },
+              { title: "设置首页 ↔ 详情", detail: "在同一个取景框里对换，详情同样做入场，返回不再反向推一次整页。" },
+              { title: "浮层", detail: "toast、设备信息、确认卡、右栏抽屉、更新横幅淡入 150ms、退场 110ms，位移几像素。" },
+            ],
+          },
+          {
+            title: "修复",
+            items: [
+              { title: "", detail: "上一版换页时整页位移导致的标题裁切、底部空白与两页接缝。" },
+              { title: "", detail: "侧栏高亮跨项滑动时经过空档、显示成一块空胶囊的问题。" },
+              { title: "", detail: "上一版 700ms 运动过长，点下去要等一拍才动、连点像被拖着走的问题。" },
+            ],
+          },
+          {
+            title: "说明",
+            items: [
+              { title: "", detail: "这是测试版：默认不替换正式版 latest，想试 4.5 请在设置里切到测试通道。" },
+              { title: "", detail: "页面动画开关仍在「设置 → 外观与主题 → 页面动画」，关闭后换页与浮层直接切换。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.5.0-beta.8",
+        date: "2026-11-30",
+        title: "一镜到底",
+        sections: [
+          {
+            title: "变更",
+            items: [
+              { title: "一镜到底", detail: "取景框里是一条轨道，页面按站位排开，换页只动轨道一个位移。不克隆旧页、不拍快照，点下去下一帧就走，不再空等一拍。" },
+              { title: "同一座钟", detail: "侧栏高亮、标题栏页名条带、导航强调层、每页的视差与淡化都跟轨道共用同一组关键帧，一起起步、一起减速、一起停，不会出现页面到站了高亮还在追。" },
+              { title: "节奏", detail: "静止起步 700ms 走一屏，初速就是均速的 1.2 倍，四分之一处到峰值后一路减速到站；同向连点保持当前速度滑进目标；反向折返先短促刹车，再反向加速到站，不走「先回拉一下再冲出去」的老路。" },
+              { title: "打断", detail: "新目标进来时从当前位置、当前速度接着走，不排队、不闪回起点，连点多次也能接上。" },
+              { title: "浮层同一条曲线", detail: "toast、设备信息、确认卡、右栏抽屉、更新横幅的进出场都按换页曲线等比缩短，退场播完才卸载，不再瞬间消失。" },
+              { title: "设置页同台", detail: "设置首页与详情是同一台引擎的嵌套舞台，详情一律往前接，返回反着走。" },
+              { title: "动效开关收成一个", detail: "设置里的「页面动画」从两档改成单一开关，默认开；关掉后换页与所有浮层直接切换。旧设置值（一镜到底 / 仿 iOS）升级后都视为开。" },
+            ],
+          },
+          {
+            title: "修复",
+            items: [
+              { title: "", detail: "上一版克隆整页要同步读一次布局，点击后偶尔要等一拍才动；快照与克隆带来的残影、接缝、背景跳变随架构一起移除。" },
+              { title: "", detail: "部分浮层（toast、右栏抽屉）退场是瞬时的，和换页节奏对不上。" },
+              { title: "", detail: "云桌面与远程会话里系统常报「减少动态效果」，此前会把换页压成直接切换；现在动画只听应用里的开关，不再跟随系统。" },
+            ],
+          },
+          {
+            title: "说明",
+            items: [
+              { title: "", detail: "这是测试版：默认不替换正式版 latest，想试 4.5 请在设置里切到测试通道。" },
+              { title: "", detail: "Windows 安装版的实际手感（帧率、连点打断）仍待确认。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.5.0-beta.7",
+        date: "2026-11-29",
+        title: "整页推移",
+        sections: [
+          {
+            title: "变更",
+            items: [
+              { title: "整页推移", detail: "旧页整屏推走，新页整屏推入，两页接缝对齐、互不重叠。没有半透明叠影，也不会出现前后两张页面叠在一起。" },
+              { title: "一镜到底（纵向）", detail: "旧页向上推走，新页从下方推入；返回时反向。" },
+              { title: "仿 iOS（横向）", detail: "旧页向左推走，新页从右侧推入；返回时反向。" },
+              { title: "节奏统一", detail: ".62s、cubic-bezier(.4,.3,.3,1)，侧栏高亮用同一时长与曲线，页面和高亮一起走、一起停。" },
+              { title: "所有跳转都有动画", detail: "去掉上一版\"上一段没演完就直接切\"的锁；连点时收掉上一段残影重新起一段，不会有的页面有动画、有的没有。" },
+              { title: "设置页也走同一段推移", detail: "从导航打开设置、设置首页与详情互切都是整页推，不再只靠十几像素的小动作。" },
+              { title: "旧页保持原样", detail: "幽灵层完全透明，环境光、玻璃层和点击前一致，不会在按下瞬间变成一张实色卡片。" },
+            ],
+          },
+          {
+            title: "修复",
+            items: [
+              { title: "", detail: "上一版部分换页没有动画、设置页开场突兀的问题。" },
+            ],
+          },
+          {
+            title: "说明",
+            items: [
+              { title: "", detail: "这是测试版：默认不替换正式版 latest，想试 4.5 请在设置里切到测试通道。" },
+              { title: "", detail: "已逐帧核对两页接缝，整段动画零错位；Windows 安装版的实际手感仍待实机确认。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.5.0-beta.6",
+        date: "2026-11-29",
+        title: "不再用快照",
+        sections: [
+          {
+            title: "变更",
+            items: [
+              { title: "不再用快照", detail: "去掉 document.startViewTransition。切换前把当前页克隆一份盖在上面（背景用画布实色、内部关闭背景模糊与动画），React 换完页后克隆按模式退场，新页从下面露出来。动画下一帧就起，点击后不再空等；快照造成的高亮冻住、背景跳变、两档同款也一起消失。" },
+              { title: "一镜到底重做", detail: "旧页向上抬走（-22px、缩到 .985、淡出到 0），新页从下方 16px 抬进来；.5s、cubic-bezier(.4,0,.2,1) 先缓后缓。" },
+              { title: "仿 iOS 重做", detail: "旧页整页向左滑出（-100%、压到 94%、带右缘投影），新页从右侧 12px 落位；返回时全部反向；.48s 同曲线。" },
+              { title: "同一入口", detail: "主导航、设置首页↔详情、搜索命中都走这套；设置页内部切段不重挂页面，所以不会每次点一行都演一遍整页入场。" },
+            ],
+          },
+          {
+            title: "修复",
+            items: [
+              { title: "", detail: "上一版两档看起来一样：快照规则没命中的老问题随架构一起移除，现在一档纵向、一档横向，从轨迹上就不同。" },
+            ],
+          },
+          {
+            title: "说明",
+            items: [
+              { title: "", detail: "这是测试版：默认不替换正式版 latest，想试 4.5 请在设置里切到测试通道。" },
+              { title: "", detail: "克隆旧页有一次性构图开销（一帧以内），但不再有抓快照的停顿；Windows 安装版的实际观感与帧率仍待实机确认。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.5.0-beta.5",
+        date: "2026-11-29",
+        title: "两档一模一样",
+        sections: [
+          {
+            title: "修复",
+            items: [
+              { title: "两档一模一样", detail: "仿 iOS 的规则写在带属性选择器的快照伪元素上，WebView2 没有命中，两档都退回同一套默认过渡。现在页面伪元素只保留最简选择器，模式差异全部落在 :root 的自定义属性上，iOS 是真正的横向推入。" },
+              { title: "侧栏高亮掉队", detail: "高亮滑块原先留在根快照里，整段动画期间被冻住，页面到站后它才“啪”地跳过去。现在它单独成一层，和页面同曲线同步滑动。" },
+              { title: "背景跳一下", detail: "环境光漂移在快照期间本来就看不见，结束才归位；这一版直接固定，不再参与换页。" },
+            ],
+          },
+          {
+            title: "优化",
+            items: [
+              { title: "节奏放慢", detail: "两档统一 .5s、cubic-bezier(.4,0,.2,1) 先缓后缓；一镜到底仍是纵向推移 + 轻缩放，iOS 仍是整页横向推入 + 旧页左移 28%。" },
+              { title: "不再露出底", detail: "一镜到底的新页改为不透明推入，旧页压暗到 55% 后退出，中途不会透出画布底色。" },
+              { title: "按下有回应", detail: "导航项加了按下缩放的即时反馈。" },
+            ],
+          },
+          {
+            title: "说明",
+            items: [
+              { title: "", detail: "这是测试版：默认不替换正式版 latest，想试 4.5 请在设置里切到测试通道。" },
+              { title: "", detail: "点击后到动画开始的那一下停顿来自 WebView2 抓整页快照，这一版没有消除；如果仍然明显，下一步会换成不用快照、只让当前页入场的纯 CSS 方案（旧页不再参与动画）。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.5.0-beta.4",
+        date: "2026-11-29",
+        title: "放慢并换曲线",
+        sections: [
+          {
+            title: "优化",
+            items: [
+              { title: "放慢并换曲线", detail: "推进与退出从 .32s 提到 .45s，曲线由 cubic-bezier(.32,.72,0,1) 换成 cubic-bezier(.4,0,.2,1)——起步和落位都带缓动，不再一上来就窜出去。" },
+              { title: "侧栏高亮同步", detail: "仿 iOS 模式下导航高亮滑块由 .5s 带过冲改成 .45s 同曲线，和页面一起到站，不再页面停了它还在弹。" },
+              { title: "旧页比例不变", detail: "旧页仍左移 28%、压暗到 86%，与新页同曲线同长短，两层速度关系保持不变。" },
+            ],
+          },
+          {
+            title: "说明",
+            items: [
+              { title: "", detail: "这是测试版：默认不替换正式版 latest，想试 4.5 请在设置里切到测试通道。" },
+              { title: "", detail: "节奏是按 iOS 非交互推入的参数调的，Windows 安装版的实际观感与帧率仍待实机确认。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.5.0-beta.3",
+        date: "2026-11-29",
+        title: "仿 iOS 改导航推入",
+        sections: [
+          {
+            title: "变更",
+            items: [
+              { title: "仿 iOS 改导航推入", detail: "前进时新页整页从右侧滑入、不透明地盖住旧页，旧页左移 28% 并压暗到 86%；返回时新页从左侧滑入、旧页右移 28%，和 iPhone 的页面切换一致。.32s 减速曲线 cubic-bezier(.32,.72,0,1)，不缩放、不淡入。" },
+            ],
+          },
+          {
+            title: "修复",
+            items: [
+              { title: "双重轮廓", detail: "上一版新页从 opacity: 0 淡入、旧页同时淡出，中途两层都半透明，全屏内容叠出两个轮廓；现在新页始终不透明，只有被它盖住的旧页在露出的边缘压暗。" },
+            ],
+          },
+          {
+            title: "优化",
+            items: [
+              { title: "", detail: "只动 transform 与 opacity，没有整页缩放，少一次全屏重采样；一镜到底这档保持第2个测试版的参数不变。" },
+            ],
+          },
+          {
+            title: "说明",
+            items: [
+              { title: "", detail: "这是测试版：默认不替换正式版 latest，想试 4.5 请在设置里切到测试通道。" },
+              { title: "", detail: "推入的手感只在代码与 CSS 层对齐 iOS 参数，Windows 安装版的实际观感与帧率仍待实机确认。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.5.0-beta.2",
+        date: "2026-11-29",
+        title: "换页掉帧",
+        sections: [
+          {
+            title: "修复",
+            items: [
+              { title: "换页掉帧", detail: "一镜到底的旧页 blur(7px)、新页 blur(2.4px→0)，仿 iOS 的 blur(3px→0)、brightness(.78) 和移动阴影全部去掉；全屏图层不再逐帧重算滤镜，帧率回到跟手。" },
+              { title: "兜底入场同样减负", detail: "没有快照时的 .page 入场也不再做模糊，只留位移与透明度。" },
+            ],
+          },
+          {
+            title: "优化",
+            items: [
+              { title: "时长与幅度收小", detail: "一镜到底 .46s → .42s、新页缩放进场 .976 → .982；仿 iOS .46s → .40s、上滑 30px → 26px、缩放 .94 → .965，旧页退后 14px → 10px。方向、过冲与先后顺序不变。" },
+              { title: "只走合成层属性", detail: "两套动画都只改 transform 与 opacity，并对快照层加 will-change: transform, opacity，不再触发逐帧绘制。" },
+            ],
+          },
+          {
+            title: "说明",
+            items: [
+              { title: "", detail: "这是测试版：默认不替换正式版 latest，想试 4.5 请在设置里切到测试通道。" },
+              { title: "", detail: "帧率只在代码与 CSS 层调整，Windows 安装版的实际帧率仍待实机确认。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.5.0-beta.1",
+        date: "2026-11-29",
+        title: "页面动画可切换",
+        sections: [
+          {
+            title: "新增",
+            items: [
+              { title: "页面动画可切换", detail: "设置 →「外观与主题」新增「页面动画」一行，一镜到底 / 仿 iOS 两档，切换后立即生效；选择落到 ui-motion.txt，默认仍是一镜到底，升级上来观感不变。" },
+              { title: "仿 iOS 卡片上滑", detail: "新页像弹层从下方抬起——位移 30px 收回到 0、缩放 .94 到 1、模糊 3px 到 0，落定时轻轻过冲一点；旧页同时退后 14px、缩到 .972，压暗到 78% 并虚化。往回翻时方向反过来，新页从上方落下。" },
+            ],
+          },
+          {
+            title: "优化",
+            items: [
+              { title: "卡片期间背景不动", detail: "仿 iOS 模式下环境光不再随页面漂移，换页时只有卡片在动，不会出现「卡片在动、背景也在动」。" },
+              { title: "一套链路两种皮", detail: "两套观感共用 commitAsOneShot 与 data-motion-mode，主导航、设置首页↔详情、页内跳转的覆盖范围一致；没有 View Transitions 或系统开了「减少动态效果」时照旧直接切换，不叠多余动画。" },
+            ],
+          },
+          {
+            title: "说明",
+            items: [
+              { title: "", detail: "两套动效只在 Chromium 预览里核对过，Windows 安装版（WebView2）的实际手感仍待确认。" },
+              { title: "", detail: "这是测试版：默认不会替换正式版 latest，想试 4.5 请在设置里切到测试通道，或手动下载本安装包。" },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.4.0",
+        date: "2026-11-29",
+        title: "换页不再切镜头",
+        sections: [
+          {
+            title: "新增",
+            items: [
+              { title: "换页不再切镜头", detail: "页面切换统一交给一次连续运镜，旧页被抬走、新页抬进来，不再是「旧页消失、新页出现」两段独立画面。" },
+              { title: "侧栏高亮连续滑动", detail: "导航高亮改成一个独立的滑块，换页时从旧位置滑到新位置；从主导航滑到左下角「设置」也是同一块在动，不再是一闪一灭。" },
+              { title: "环境光跟着页面漂移", detail: "每个页面给一组光斑坐标，换页时光斑平移到新位置，背景与内容一起走，不会出现背景定格换内容的情况。" },
+              { title: "设置首页与详情同源运镜", detail: "点开任意设置行、返回首页、搜索命中、页脚入口都走同一次运镜，详情页从首页里「抬」起来。" },
+            ],
+          },
+          {
+            title: "优化",
+            items: [
+              { title: "方向感", detail: "往后翻页新页从下方抬进来，往回翻从上方落下来，旧页沿反方向离场。" },
+              { title: "旧页是被抬走的", detail: "旧画面 0.32 秒加速离场并虚化，不再淡成一片空白。" },
+              { title: "新页带过冲落位", detail: "0.46 秒抬起、对焦，收尾时轻轻压一下再停，位移有重量而不飘。" },
+              { title: "侧栏与背景同时动", detail: "高亮滑块走弹簧曲线，环境光跟着漂移，换页时侧栏没停，只有页面内容在换。" },
+              { title: "过渡节奏与降级", detail: "整段过渡 0.4–0.5 秒，中途没有重影、也没有空白停顿；系统关闭动效、或上一次转场还没跑完时，直接切换页面，不加额外动画。" },
+              { title: "不叠两层位移", detail: "有快照运镜时页面自身的入场动画让位，不会出现「快照在动、真页面也在动」。" },
+            ],
+          },
+          {
+            title: "修复",
+            items: [
+              { title: "", detail: "删掉此前试过的「克隆旧画面」方案：克隆体与界面树并存、时序不可控，已全部移除，旧画面统一由浏览器快照承担。" },
+            ],
+          },
+          {
+            title: "说明",
+            items: [
+              { title: "", detail: "纯前端动效，不改更新、安装、推理与数据路径；升级沿用整包或增量，设置与历史数据不变。" },
+              { title: "", detail: "只在 Chromium 里验证过，Windows 安装版（WebView2）的实际手感仍待确认。" },
+              { title: "", detail: "本版为 4.4 正式版，正式版 latest 指到本版。" },
             ],
           },
         ],
@@ -133,12 +726,65 @@ export const releaseHistory: ReleaseHistoryGroup[] = [
       {
         version: "4.3.0",
         date: "2026-11-28",
-        title: "由 4.3.0（第9个测试版）转正，内容与该测试版一致；测试版记录保留在下方。",
+        title: "设置首页扩成七组",
         sections: [
+          {
+            title: "新增",
+            items: [
+              { title: "设置首页扩成七组", detail: "新增「启动与窗口」「对话与输入」；加上原有的外观与主题、模型与推理、存储与数据、Agent 与联网、更新与公告，共七组两列。「更新与公告」跨整行，关键词标签右对齐；窗口变窄时自动降为单列，跨行卡内部也改为上下堆叠。" },
+              { title: "启动页可选完整或快速", detail: "完整模式保留原来的入场动画；快速模式直接落到最终帧，最短约 0.8 秒，仍等本机内核真正就绪后再进入工作台。快速模式不显示「跳过启动动画」，但按 Esc 仍可立即结束。" },
+              { title: "启动后打开指定页面", detail: "可以固定进模型库、直接进对话，或记住上次离开的页面。选择「上次页面」时会读取本机记录的最后一页；带的调试链接仍然优先。" },
+              { title: "对话发送键可切换", detail: "Enter 发送时 Shift+Enter 换行；Ctrl+Enter 发送时单独 Enter 只换行。两种方式都不会发送空消息。" },
+              { title: "对话字号与长行换行", detail: "字号分小 / 标准 / 大，对应 13 / 14 / 16px，只改消息正文与输入框；关闭「长行自动换行」后，代码与日志这类没有空格的超长行横向滚动，不把气泡撑高。" },
+              { title: "启动时默认 Agent 形态", detail: "可以沿用上次选择，或每次启动固定为办公 / 编程。默认形态只在启动时结算一次，标题栏左上角的手动切换仍优先。" },
+              { title: "登录后只在托盘待命", detail: "开机自启可以附加「登录后不弹主窗口」，启动后只留托盘入口；手动打开天枢不受影响。" },
+              { title: "字体库", detail: "设置首页新增第八组「字体库」，当前提供 31 款字体、21 种语言 / 文字与 18 种风格；支持按字体名、英文名、语言或风格搜索，支持按语言与风格筛选，也可在「全部 / 已安装 / 我的上传」之间切换。" },
+              { title: "库内预览与按需下载", detail: "每款目录字体都带按样张裁剪的小体积预览，完整字体不随安装包分发；用户点「下载并使用」后才把完整字体拉到本机，下载会校验完整性，失败自动换源。" },
+              { title: "阅读区字体", detail: "可选择系统字体、随包的 MiSans，或字体库中的字体；选中后只影响对话正文、气泡和输入框，导航、设置页、按钮与代码块保持原样。" },
+              { title: "上传自己的字体", detail: "支持 .ttf / .otf / .woff / .woff2，单个文件上限 32 MB；上传成功后自动用于对话阅读区，删除正在使用的字体会回到系统字体。" },
+              { title: "字体许可", detail: "字体库页脚提供许可入口，随包附上目录字体的 OFL 版权声明与许可证全文。" },
+              { title: "诊断日志开关", detail: "设置页新增第九组「日志与诊断」，默认关闭。打开后实时记录启动、退出、设置保存、HTTP 请求、更新检查与安装准备、模型启动 / 关闭、GPU 回退、下载、对话、Agent 工具调用与异常，出问题时可以按时间线定位。" },
+              { title: "系统流与对话流分开", detail: "logs/app 按天记录系统事件；logs/chat 按会话记录完整提问、回复、Agent 轮次与工具调用。每条写入后立即落盘，应用异常退出最多丢最后一行。" },
+              { title: "按天数或按总量保留", detail: "用户可选择保留 1–365 天，或总大小 5–2000 MB；超过阈值从最旧文件开始删，当前正在写的应用日志与活跃会话文件不删。" },
+              { title: "设置页可直接排查", detail: "显示诊断占用、文件数、最近写入时间与当前文件；提供最近 200 行预览、复制、打开目录和清空。清空只删诊断两路，不碰更新日志与 Agent 审计日志。" },
+            ],
+          },
           {
             title: "变更",
             items: [
-              { title: "", detail: "由 4.3.0（第9个测试版）转正，内容与该测试版一致；测试版记录保留在下方。" },
+              { title: "设置搜索与上手指引同步", detail: "搜索索引补上启动页动画、启动后打开、关闭窗口收进托盘、开机自启与登录最小化、发送快捷键、对话字号、长行自动换行、默认 Agent 形态；上手指引也改成七组，并介绍新增的两组。" },
+              { title: "桌面设置重新归位", detail: "关闭窗口收进托盘、开机自启与登录最小化移进「启动与窗口」；外观页只保留主题、窗口材质与强调色。" },
+              { title: "默认形态的生效时机", detail: "在设置页改默认 Agent 不会立刻改当前会话的形态，留给下一次启动；本次手动切换不会被设置回填覆盖。" },
+              { title: "启动落点只由用户换页更新", detail: "只有左栏、上手指引或页内跳转这类主动换页才写入「上次页面」；启动落点和后端设置回填不会覆盖历史。" },
+              { title: "设置首页从七组扩成八组", detail: "新增「字体库」分组，搜索索引与上手指引同步更新；原有设置分组与入口不变。" },
+            ],
+          },
+          {
+            title: "修复",
+            items: [
+              { title: "启动落点与「上次页面」互相覆盖", detail: "修复了固定落点或设置回填把历史页面改掉的问题。实际浏览器预览验证过：固定落点设为对话后，上次页面仍保持原来的设置页；改回「上次页面」再启动能回到设置页。" },
+              { title: "托盘没建起来时不再隐藏窗口", detail: "登录最小化只在托盘入口可用时隐藏主窗口；托盘创建失败就正常显示窗口，避免用户没有入口恢复。" },
+              { title: "安装版与免安装包的主程序基准统一", detail: "安装包与免安装包的主程序字节此前不一致，增量按免安装包生成，安装版每次都在 Tianshu.exe 的校验处失败并回退整包。本版统一两种包的主程序字节；4.3 系列更早的测试版装好之后，后续版本的增量基准与安装版一致。更早的测试版从安装版升级本版时仍会整包一次。" },
+              { title: "下载失败后的手动兜底", detail: "设置页与顶部横幅在下载失败时都提供「用浏览器下载」「复制直链」，并保留「在 GitHub 查看」；直链优先指向当前安装包，不再只能打开 Release 页面。" },
+              { title: "重新下载会重新换源", detail: "应用内下载全部失败后，过去会跳过刚失败的加速源，重试只剩官方一条路；现在点「重新下载」会重新尝试官方与全部加速源。" },
+              { title: "更新标题不再重复日期", detail: "Release 标题已带「（YYMMDD）」日期码时，设置页不再追加一次发布日期，避免同一行出现两个日期。" },
+              { title: "Windows 增量升级启动失败", detail: "增量计划里的备份目录是普通盘符路径，壳层却把它和 \\\\?\\ 开头的规范化路径比较，导致每次都在写升级脚本前被拒；界面又把 Tauri 返回的字符串错误吞成「无法启动升级」。现在改用词法路径校验，并把真实错误显示出来；增量没起来会自动回退完整安装包。" },
+              { title: "安装失败原因不再被轮询抹掉", detail: "下载状态变化不再清空安装错误，失败后保留「重试安装 / 打开文件夹手动装」的入口。" },
+              { title: "更新公告入口", detail: "此前「更新公告」只在设置首页页脚，更新横幅和「更新与公告」页都没有入口。现在更新横幅新增「更新公告」，更新页当前版本下方新增「版本更新公告 / 查看公告」，设置搜索也能直接搜到「版本更新公告」。" },
+              { title: "公告入口不再依赖页脚", detail: "从更新提示进入设置后可以直接打开本版与历史公告，不需要再退回设置首页寻找页脚。" },
+              { title: "增量更新在 Windows PowerShell 5.1 下无法启动", detail: "更新脚本的编码方式和参数名冲突，导致更新程序在参数解析阶段退出。现在脚本使用 UTF-8 BOM，参数名不再冲突；更新失败时会按备份回滚，并重新拉起旧版本。" },
+              { title: "点「确认重启」后应用关闭、安装器没起来", detail: "根因就是上面两条；现在安装器会先等旧进程退出，再备份、覆盖、校验，失败时自动回滚并启动旧版本。" },
+              { title: "确认安装后应用关闭、更新没有启动", detail: "更新脚本改为由系统独立拉起，并等脚本真正完成初始化后才退出应用；脚本起不来时应用保持打开并给出提示，不再无声关闭。" },
+              { title: "更新文件校验不再依赖 PowerShell 命令模块", detail: "旧的校验方式在部分 Windows PowerShell 环境中找不到哈希命令，覆盖完成后校验失败并回滚；现在改用系统自带的 .NET 哈希实现，校验可以正常完成。" },
+              { title: "旧版本升级路径", detail: "本版暂不提供前两个测试版到本版的增量包，两个旧测试版会下载完整安装包升级；本版安装后，后续版本再恢复增量更新。" },
+            ],
+          },
+          {
+            title: "优化",
+            items: [
+              { title: "设置页更好扫读", detail: "首页最大宽度收到 1080px 并居中，七组卡片按两列排；「更新与公告」单独跨行，窄窗下卡片与关键词改为上下堆叠。" },
+              { title: "快速启动的等待更紧凑", detail: "最终帧至少停留约 800ms，内核就绪后再保留约 120ms，随后用 220ms 淡出；完整模式仍是原来的 3 秒最短展示与 640ms 退出。" },
+              { title: "主窗口减少启动闪烁", detail: "Tauri 主窗口创建时先保持隐藏，由壳层在启动流程里决定显示或留在托盘，不再先弹一个空窗再补内容。" },
             ],
           },
         ],
@@ -1116,12 +1762,52 @@ export const releaseHistory: ReleaseHistoryGroup[] = [
       {
         version: "3.15.0",
         date: "2026-11-24",
-        title: "由 3.15.0（第7个测试版）转正，内容与该测试版一致；测试版记录保留在下方。",
+        title: "启动动画",
         sections: [
+          {
+            title: "新增",
+            items: [
+              { title: "启动动画", detail: "启动页补了一整套入场动效——星野两层带视差漂移铺底、一颗流星斜穿画面、八道流光从四周汇入星芒、点燃瞬间炸开一圈强光、三条轨道依次展开后分别以 46 秒 / 64 秒（反向）/ 34 秒缓慢旋转、两颗光点分别以 7.5 秒和 12 秒绕行、字标逐字浮起并有一次金色扫光。全部用 CSS 渐变和 transform / opacity 实现，不新增依赖、不放宽 CSP。" },
+              { title: "星芒高光与进度流光", detail: "图标表面有一道斜向高光扫过，进度条上持续有一道流光掠过，内核还在启动时画面不会静止。" },
+              { title: "下载能看见“在换源”", detail: "连接阶段直接显示当前下载源，例如“正在连接 ghfast.top（第 2/4 个源）…”，传输阶段在下进度旁标出“源 ghfast.top”。换源不再是一个看不见的幕后动作。" },
+              { title: "多源竞速", detail: "下载前对每个候选源发一个 1 字节的探测，谁先返回就先下，不再固定先等官方。官方能在 300 毫秒内响应时完全跳过探测，所以好网络下一点都不会变慢。探测失败不计入 24 小时冷却，只有真正下载失败才冷却。" },
+              { title: "「忽略此版本」可撤销", detail: "横幅右上角关掉就是忽略这一版，不再弹；设置页「版本更新」多了「已忽略 vX」一行，清除后下次检查会重新提示。" },
+              { title: "升级回滚说清楚", detail: "装完之后 15 分钟就对账一次，不再拖到 6 小时。结果分两种——一种是真的没装上（权限确认被拒、安装中断），另一种是装上了但新版本没能起来、已经回滚，后者会直接告诉你回滚到了哪一版，并给一个重新下载按钮。" },
+              { title: "灰度排队看得见", detail: "更新在灰度放量时，点“立即检查”会说“vX 正在灰度发布（当前覆盖 N%），还没轮到这台，放量后会自动提示”，而不是显示“已是最新版本”。" },
+            ],
+          },
           {
             title: "变更",
             items: [
-              { title: "", detail: "由 3.15.0（第7个测试版）转正，内容与该测试版一致；测试版记录保留在下方。" },
+              { title: "启动页至少展示 3 秒", detail: "以前入场动画要 1.2 秒才拼完，而本机内核一就绪只等 0.2 秒就开始收场，用户看到的只是半成品；现在入场 2.1 秒走完，启动页最短展示 3.0 秒，就绪后再停 0.6 秒才淡出，正常启动约 3.6 秒收场。内核慢时按真实进度继续等待，不提前跳过、不假装就绪。" },
+              { title: "一个 Release 只带一条增量", detail: "只覆盖“上一版 → 这一版”。版本越攒越多也不会让每个 Release 背上一堆补丁包，构建只跑一次 bsdiff，发布资产也不再膨胀。" },
+              { title: "跨版本逐段还原", detail: "从 1.0.0 升到 1.0.3 就走 1.0.1、1.0.2、1.0.3 三截，每截在本地先还原出中间版本，全部完成后一次重启替换。中途任何一截失败都会退回完整包，不会留下半成品。" },
+              { title: "链条索引也签名", detail: "索引 Tianshu-chain.json.gz 的 SHA256 写进被签名的 SHA256SUMS.txt，每段增量的校验值来自这份索引；索引被换就直接不用增量。链路断开、超过 32 步或总体积超过 160MB 时自动改用完整安装包。" },
+            ],
+          },
+          {
+            title: "修复",
+            items: [
+              { title: "下载不再卡在「正在连接下载地址…」", detail: "以前官方直连排第一，而每个下载地址都没有“连接 / 收响应头”的截止时间，只有一个 30 分钟的整体超时。国内直连 GitHub 常见“TCP 连上了但响应头不来”，界面就一直停在连接这一步。现在每个源 12 秒内拿不到响应头就判失败，立刻换下一个源；连不上也不再在同一个源上重试，四个源走完最多约一分钟。" },
+              { title: "点「重启并升级」不再长时间没反应", detail: "已经下好完整安装包时，安装不再回头去联网准备增量包；增量准备单独给了 20 秒预算，超时立刻改走整包。" },
+              { title: "失败后不再只能干等", detail: "下载失败的横幅多了「用浏览器下载」，只打开公开仓库的 Release 页面，可以用自己的浏览器或下载器拿安装包。" },
+              { title: "升级结果有回音", detail: "升级成功后的第一次启动会提示“已升级到 vX”；同一份结果只提示一次，不会每次开窗都弹。" },
+              { title: "换密钥不再一刀切", detail: "客户端内置多把可信公钥逐个尝试，轮换签名密钥时旧钥保留，避免过渡期的老包全部被判成不可信。" },
+              { title: "同一版本两次起不来就改走完整包", detail: "客户端会记安装失败次数，到两次以后这一版不再提供增量，直接下完整安装包，避免在同一个坏补丁上反复赌。" },
+            ],
+          },
+          {
+            title: "优化",
+            items: [
+              { title: "启动动画可随时跳过", detail: "「跳过启动动画」按钮全程常驻，Esc 随时生效，跳过后直接落到最终帧继续等内核。" },
+              { title: "跟随系统动效偏好", detail: "系统开启「减少动态效果」时不播放长动画，整套入场压成 420ms 的快速淡入。" },
+              { title: "内核连不上不拖时间", detail: "错误态不套用最短展示，立即显示原因与「重新连接」，同时收掉流星、流光等一次性光效。" },
+              { title: "全源失败给出明确结论", detail: "提示改成“N 个下载地址都没连上（每个最多等 12 秒）”，不再是笼统的“下载失败”。" },
+              { title: "确认框不再静默", detail: "点「确认重启」后显示“正在准备升级，通常几秒内会弹系统权限确认；超过半分钟没动静就是卡住了，可以改用「打开文件夹」手动安装”。" },
+              { title: "安装失败给三条出路", detail: "安装器没起来、系统权限确认被拒或安装脚本报错时，横幅不再只弹一条会消失的提示，而是常驻列出「重试安装 / 打开文件夹手动装 / 下次退出时自动装」；包没有签名时不提供第三条，避免承诺做不到的事。" },
+              { title: "断流自动重连，不用手点", detail: "同一个源续传从“只重试一次、等 0.5 秒”改成“最多重试两次、退避 1 秒 / 3 秒”，断流、超时、写盘失败都先退避重连，仍不行才换源，已下到的字节一律保留。" },
+              { title: "速度不跳数字、剩余时间不乱报", detail: "下载速度改成指数平滑，停住就收敛到 0；剩余时间只在最后 30 秒才显示，不拿“剩 8 分钟”劝退人。" },
+              { title: "整包下完后台准备增量", detail: "完整包校验通过后，后台用 20 秒预算把增量计划准备好；下次点「重启并升级」零等待，准备失败也只写日志，不影响已经可用的整包。" },
             ],
           },
         ],
@@ -3779,8 +4465,72 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
   {
     major: "4",
     label: "v4.x",
-    range: "2026-11-26 — 2026-11-29",
+    range: "2026-11-26 — 2026-12-03",
     items: [
+      {
+        version: "4.6.0",
+        date: "2026-12-03",
+        title: "编程 Agent 接通语言服务器",
+        sections: [
+          {
+            title: "新增",
+            items: [
+              { title: "编程 Agent 接通语言服务器", detail: "探测 PATH 上已有的 server，按需启动，支持文档打开 / 变更 / 关闭；一个 lsp 工具提供诊断、文档符号、定义、引用与调用层级。诊断有 200ms 防抖 + 300ms 稳定窗口，旧结果不覆盖新结果；编辑成功后把该文件诊断附在结果尾部。未安装 server 时给安装提示，不下载、不安装、不改 PATH。" },
+              { title: "改名与替换符号", detail: "lsp 增加 rename / replace_symbol。先出预览（影响文件数、每文件编辑数、前后差异），确认后才落盘；逐文件留检查点与 SHA-256，多文件任一失败整体回滚，不留半改状态。单次最多 20 个文件、200 处编辑；重叠编辑、工作区外路径、二进制文件直接拒绝。" },
+              { title: "格式化、代码操作与工作区符号", detail: "format 接入预览、确认、检查点与全有或全无回滚，并按最近的 .editorconfig 读取缩进、行尾空格与文件末尾换行；code_actions 列出当前位置可用的代码操作，apply_code_action 只应用带编辑的条目，命令型操作明确拒绝；workspace_symbols 支持按名字跨文件查符号，只返回工作区内路径，最多 100 条。" },
+              { title: "会话搜索、重命名与单会话导入导出", detail: "可按标题和整段正文搜索；重命名只改标题，不改变会话更新时间；单会话导出为 JSON，导入时在本机重新分配 id、时间和 Agent，并清空模型绑定。导入只收用户 / 助手消息，最多 50 个会话、2000 条消息、8 MB，标题上限 80 字。" },
+              { title: "助手消息 Markdown 与代码高亮", detail: "助手消息支持 GFM、换行、代码块本地高亮与复制；用户消息仍按纯文本显示。不执行原始 HTML，不自动加载远程图片，渲染与高亮都不请求 CDN。" },
+              { title: "下载并发、排队与重启恢复", detail: "同时下载数可设 1–3；并发位满时显示排队位置，排队任务可直接取消；进程重启后未完成任务回到队列继续续传。设置里新增下载体积上限，单个文件与同时下载 / 排队合计都受约束，0 表示不限。" },
+              { title: "右栏工作区自动刷新", detail: "工作区里新建、修改、重命名或删除文件后，文件 / 预览 / 变更页最迟 2 秒刷新；原子写入留下的 .tmp 不单独触发。面板仍是只读，写回继续由 Agent 逐次确认。" },
+              { title: "两档上下文摘要", detail: "默认仍是零模型调用的机械摘要；请求显式开启后才在归档段足够大时调用当前会话主模型，输出按「目标 / 已确认事实 / 已改动 / 已检查 / 死路 / 下一步」校验。模型失败、超时、空输出、超预算一律回退机械摘要，归档编号和事实块不动。" },
+              { title: "单轮结构化决策", detail: "服务端新增单轮决策入口，支持选择 / 布尔 / 评分 / 自动四种形状，用 JSON Schema 约束输出形状并校验选项、布尔值与分数区间；后端拒绝 Schema 时自动降级重试一次，并按「后端 + 模型」记住。两次校验不过明确报错，不静默当普通轮。" },
+              { title: "日志字段升级", detail: "诊断日志每行新增序号、启动批次、组件、事件与封闭错误码；旧字段全部保留，旧日志仍可读，保留策略、滚动阈值与脱敏规则不变。" },
+            ],
+          },
+          {
+            title: "变更",
+            items: [
+              { title: "按轮撤销", detail: "每条用户消息旁新增「↶ 退回这轮」。文件按这一轮及之后的账本恢复到最早检查点，新建文件删除，消息截断到这一轮之前；命令副作用（装依赖、改数据库）无法撤销，确认框里写明。做不到的文件逐条返回，不假装原子。" },
+              { title: "图片输入", detail: "对话与任务输入框可附 1–4 张图（PNG / JPEG / WebP / GIF，单张 ≤8 MB），服务端按张数、base64、文件头再判一次，任一张不合格整批拒绝。Ollama 走原生 images，内置 llama.cpp 走 OpenAI 兼容的 content 分段。" },
+              { title: "视觉回退", detail: "对话页遇到模型明确不收图，不把整轮打成失败——发一条提示说明图片没参与，再把同一条消息按纯文字重发一次；任务页名字不像视觉模型时提前按纯文字走。只支持当前模型自己看，不自动切换另一份视觉模型。" },
+              { title: "叙述性停止与假待办", detail: "模型只回文字不调工具时按硬信号催办（最多 2 次）；待办全部完成但一个文件都没落地，会被打回一次。普通问答不受影响，计划态与带目标的执行不叠加。" },
+              { title: "机械压缩与归档召回", detail: "上下文超过预算 85% 时，把较早一段收进归档，换一条程序生成的摘要（原始任务 + 事实块 + 编号），不调用模型写摘要；recall 支持单条与区间取回，新增 expand 展开整组。归档按「会话号 + 工作目录」落盘，跨执行与重启可恢复，编号高水位持久化、不复用；删除会话或清空记忆时归档一并删除。" },
+              { title: "token 计量与预算守卫", detail: "窗口、历史和回复上限按实际窗口派生，不再固定；每次执行新增一份 token meter，用后端回报校准字符估算；超预算先机械压缩并归档，仍超才硬截断，切点不拆工具调用与结果。" },
+              { title: "写保护与并发", detail: "读后写守卫分级（must_read / stale_read），拒绝时回传工作区当前内容（≤8000 字）并刷新读记录；同一进程内按文件写锁，跨进程在临时目录建独占锁文件，冲突返回 busy_write 且不计连续失败；有其它会话正在执行时拒绝按轮撤销。" },
+              { title: "文件边界", detail: "write_file 覆盖已有文件要求整份读过，只读片段会建议改用 replace_in_file；符号链接逐段解析真实路径，指向工作区外或解析失败一律拒绝；Linux 上路径比较区分大小写。" },
+              { title: "单条工具结果分段归档", detail: "超长工具结果在进上下文前先头尾裁剪，完整原文按 3000 字符切段进归档（最多 32 段，约 96 KB），用 recall 分段取回，取回时不会被单条预算再裁掉中段。" },
+              { title: "只读工具分段并行", detail: "同一轮最多 4 个只读工具并发，结果仍按原顺序回写；写、命令、特殊工具串行。" },
+              { title: "技能层", detail: "内置 git-commit / dotnet-build / code-review / doc-extract / table-clean；工作区 .tianshu/skills/<name>/SKILL.md 自动发现，单文件 ≤8KB、最多 20 项；正文走 load_skill，工作区技能包外部内容加标记，不能覆盖内置同名技能。" },
+              { title: "空输出与重复调用", detail: "模型只回思考、没有正文时先催两次，仍为空才报错并如实说明；10 步窗口内同签名超过 5 次判打转，写 / 执行保留 3 次硬上限；每 3 次实质工具调用提醒一次未完成待办，上限 8 次，全部完成静默。" },
+              { title: "REPLACE 三段定位", detail: "逐字 → 容忍块尾多带的空行 → 空白归一后唯一命中；放宽后仍不唯一就整体拒绝。search == replace 与「上次已改成功又重试」分别给明确文案，不再一律当成「找不到」。" },
+              { title: "停止的回答只保留可见", detail: "点停止后已生成的半句仍显示，并标记「这条回答不完整，不会带入后续对话」；用户消息保留，下一轮拼历史时跳过这段半句。" },
+              { title: "任务流断线重连", detail: "每帧带 id: <runId>:<seq>，同一运行内严格递增、不重复；客户端按序去重，未收到终态时按有限退避重连、按 after 重放，不会启动第二次运行；客户端断开只解绑订阅，运行继续到自然结束或显式取消。" },
+              { title: "工具 schema 压缩", detail: "把空间留给 lsp；编程形态合计 3452 字符、办公 2551，预算闸门仍是 3900 / 3200。" },
+            ],
+          },
+          {
+            title: "修复",
+            items: [
+              { title: "Windows 上前端构建", detail: "pyright / typescript-language-server 在 Windows 上是 .cmd 包装器，之前按可执行文件启动会失败；现在识别 .cmd / .bat 后经 cmd.exe /d /s /c 启动，并做参数转义。" },
+              { title: "跨文件 rename 不再被误判", detail: "prepareRename 同时接受 {range, placeholder}、Range 本体与 {defaultBehavior:true} 三种形状；真实 pyright 返回 Range 本体，之前会被当成「没有可改名的符号」。" },
+              { title: "启动失败有可读原因", detail: "不再只显示「暂时不可用」，会区分进程提前退出 / 握手未完成 / TypeScript 依赖缺失；只回脱敏归类，不回原始异常、stderr 或绝对路径。" },
+              { title: "符号大纲位置更准", detail: "server 同时给 range 与 selectionRange 时，行列优先落在名字上。" },
+              { title: "LSP 能力声明缺失按不支持处理", detail: "server 未声明文档符号、定义、引用、工作区符号、代码操作、格式化、rename 或调用层级能力时，直接给明确提示，不再先发请求再等失败；能力值为对象（如 rename 选项）仍视为支持。" },
+              { title: "工作区符号先过滤再截断", detail: "server 把大量工作区外符号排在前面时，不再让它们挤掉工作区内的有效结果；截断只统计工作区内符号。" },
+            ],
+          },
+          {
+            title: "说明",
+            items: [
+              { title: "", detail: "语言服务器仍需自己安装，天枢只探测 PATH，不下载、不安装、不改用户 PATH；真实 server 组合按本机安装情况验证，pylsp / clangd / rust-analyzer 等未纳入本轮矩阵。" },
+              { title: "", detail: "会话导入只做单会话，跨设备同步仍未做；导入受 50 个会话上限约束。" },
+              { title: "", detail: "Markdown 暂不支持数学公式、Mermaid 图与代码块行号，不自动加载远程图片。" },
+              { title: "", detail: "按轮撤销无法撤销命令副作用；有其它会话正在执行时不可用。" },
+              { title: "", detail: "本版为 4.6 正式版，整合了 4.6 线此前的全部改动；安装版增量与 Windows 实机交互仍待逐项验收。" },
+            ],
+          },
+        ],
+      },
       {
         version: "4.4.0",
         date: "2026-11-29",
@@ -3789,39 +4539,35 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
           {
             title: "新增",
             items: [
-              { title: "换页不再切镜头", detail: "页面切换统一交给 commitAsOneShot（document.startViewTransition + flushSync），旧页收上去、新页抬进来，不再是「旧页消失、新页出现」两段独立画面。不支持 View Transitions、开了 prefers-reduced-motion、或上一次转场还没跑完时，直接更新，不加兜底动画。" },
+              { title: "换页不再切镜头", detail: "页面切换统一交给一次连续运镜，旧页被抬走、新页抬进来，不再是「旧页消失、新页出现」两段独立画面。" },
               { title: "侧栏高亮连续滑动", detail: "导航高亮改成一个独立的滑块，换页时从旧位置滑到新位置；从主导航滑到左下角「设置」也是同一块在动，不再是一闪一灭。" },
-              { title: "环境光跟着页面漂移", detail: "每个页面给一组光斑坐标，换页时光斑平移到新位置（.9s），背景与内容一起走，不会出现背景定格换内容的情况。" },
-              { title: "设置首页与详情同源运镜", detail: "点开任意设置行、返回首页、搜索命中、页脚入口都走同一次运镜，详情页从首页里「抬」起来，不是另起一页。" },
+              { title: "环境光跟着页面漂移", detail: "每个页面给一组光斑坐标，换页时光斑平移到新位置，背景与内容一起走，不会出现背景定格换内容的情况。" },
+              { title: "设置首页与详情同源运镜", detail: "点开任意设置行、返回首页、搜索命中、页脚入口都走同一次运镜，详情页从首页里「抬」起来。" },
             ],
           },
           {
             title: "优化",
             items: [
-              { title: "过渡节奏", detail: "总时长 .4s；旧页在 0–35% 收上去淡出（translateY(-12px)、模糊 4px），新页从 25% 起抬进来（18px → 0、blur 1.8px → 0）。页面底色是透明的，两张快照同时可见会「双影」，所以两段只在低不透明度区间擦肩，中途既没有鬼影也没有空场。" },
-              { title: "方向感", detail: "往后翻页（导航顺序往后）新页从下方 +30px 抬进来，往回翻则从上方 -30px 落下来；旧页沿反方向离场。goPage 用页面索引差算方向，设置首页↔详情按「进详情=下、返回=上」给。" },
-              { title: "旧页抬走而不是消失", detail: "旧画面 .32s 加速离场（反向 -26px、scale .984、模糊到 7px），不再和上一版那样慢慢淡成一片空白。" },
-              { title: "新页带过冲落位", detail: ".46s、scale .976 → 1、模糊 2.4px → 0，曲线 cubic-bezier(.16,1.02,.3,1)，收尾时轻轻压一下再停，位移有重量而不飘。" },
-              { title: "常驻元素继续动", detail: "侧栏高亮滑块换弹簧曲线（top .5s cubic-bezier(.34,1.28,.64,1)），环境光漂移 .62s，换页时侧栏与背景没停，只有页面内容在换。" },
-              { title: "不叠两层位移", detail: "启动时写 data-motion（vt / css）；有快照运镜时 .page 的入场动画让位，避免「快照在动、真页面也在动」。" },
-            ],
-          },
-          {
-            title: "说明",
-            items: [
-              { title: "", detail: "快照动画在 Chromium 里验证，Windows 安装版（WebView2）的真机手感仍待确认——这一版就是冲着真机手感去的。" },
+              { title: "方向感", detail: "往后翻页新页从下方抬进来，往回翻从上方落下来，旧页沿反方向离场。" },
+              { title: "旧页是被抬走的", detail: "旧画面 0.32 秒加速离场并虚化，不再淡成一片空白。" },
+              { title: "新页带过冲落位", detail: "0.46 秒抬起、对焦，收尾时轻轻压一下再停，位移有重量而不飘。" },
+              { title: "侧栏与背景同时动", detail: "高亮滑块走弹簧曲线，环境光跟着漂移，换页时侧栏没停，只有页面内容在换。" },
+              { title: "过渡节奏与降级", detail: "整段过渡 0.4–0.5 秒，中途没有重影、也没有空白停顿；系统关闭动效、或上一次转场还没跑完时，直接切换页面，不加额外动画。" },
+              { title: "不叠两层位移", detail: "有快照运镜时页面自身的入场动画让位，不会出现「快照在动、真页面也在动」。" },
             ],
           },
           {
             title: "修复",
             items: [
-              { title: "", detail: "回退上一轮试过的「克隆旧画面」DOM 方案：克隆体与 React 树并存，时序不可控，已全部删除（.page-ghost / ghost-leave 不再存在），旧画面统一由 ::view-transition-old(page-frame) 承担。" },
+              { title: "", detail: "删掉此前试过的「克隆旧画面」方案：克隆体与界面树并存、时序不可控，已全部移除，旧画面统一由浏览器快照承担。" },
             ],
           },
           {
-            title: "变更",
+            title: "说明",
             items: [
-              { title: "", detail: "由 4.4.0（第2个测试版）转正，内容与该测试版一致；测试版记录保留在下方。" },
+              { title: "", detail: "纯前端动效，不改更新、安装、推理与数据路径；升级沿用整包或增量，设置与历史数据不变。" },
+              { title: "", detail: "只在 Chromium 里验证过，Windows 安装版（WebView2）的实际手感仍待确认。" },
+              { title: "", detail: "本版为 4.4 正式版，正式版 latest 指到本版。" },
             ],
           },
         ],
@@ -3856,6 +4602,7 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
             title: "说明",
             items: [
               { title: "", detail: "纯界面调整，不涉及更新、安装、推理与数据路径；升级沿用整包或增量，设置与历史数据不变。" },
+              { title: "", detail: "「关于天枢」页内容本次未改。" },
             ],
           },
         ],
@@ -3894,7 +4641,6 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
               { title: "默认形态的生效时机", detail: "在设置页改默认 Agent 不会立刻改当前会话的形态，留给下一次启动；本次手动切换不会被设置回填覆盖。" },
               { title: "启动落点只由用户换页更新", detail: "只有左栏、上手指引或页内跳转这类主动换页才写入「上次页面」；启动落点和后端设置回填不会覆盖历史。" },
               { title: "设置首页从七组扩成八组", detail: "新增「字体库」分组，搜索索引与上手指引同步更新；原有设置分组与入口不变。" },
-              { title: "", detail: "由 4.3.0（第9个测试版）转正，内容与该测试版一致；测试版记录保留在下方。" },
             ],
           },
           {
@@ -3902,7 +4648,7 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
             items: [
               { title: "启动落点与「上次页面」互相覆盖", detail: "修复了固定落点或设置回填把历史页面改掉的问题。实际浏览器预览验证过：固定落点设为对话后，上次页面仍保持原来的设置页；改回「上次页面」再启动能回到设置页。" },
               { title: "托盘没建起来时不再隐藏窗口", detail: "登录最小化只在托盘入口可用时隐藏主窗口；托盘创建失败就正常显示窗口，避免用户没有入口恢复。" },
-              { title: "安装版与免安装包的主程序基准统一", detail: "安装包与免安装包的主程序字节此前不一致，增量按免安装包生成，安装版每次都在 Tianshu.exe 的校验处失败并回退整包。本版统一两种包的主程序字节；本版装好之后，后续版本的增量基准与安装版一致。上一测试版的安装版升到本版仍会整包一次。" },
+              { title: "安装版与免安装包的主程序基准统一", detail: "安装包与免安装包的主程序字节此前不一致，增量按免安装包生成，安装版每次都在 Tianshu.exe 的校验处失败并回退整包。本版统一两种包的主程序字节；4.3 系列更早的测试版装好之后，后续版本的增量基准与安装版一致。更早的测试版从安装版升级本版时仍会整包一次。" },
               { title: "下载失败后的手动兜底", detail: "设置页与顶部横幅在下载失败时都提供「用浏览器下载」「复制直链」，并保留「在 GitHub 查看」；直链优先指向当前安装包，不再只能打开 Release 页面。" },
               { title: "重新下载会重新换源", detail: "应用内下载全部失败后，过去会跳过刚失败的加速源，重试只剩官方一条路；现在点「重新下载」会重新尝试官方与全部加速源。" },
               { title: "更新标题不再重复日期", detail: "Release 标题已带「（YYMMDD）」日期码时，设置页不再追加一次发布日期，避免同一行出现两个日期。" },
@@ -3914,7 +4660,7 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
               { title: "点「确认重启」后应用关闭、安装器没起来", detail: "根因就是上面两条；现在安装器会先等旧进程退出，再备份、覆盖、校验，失败时自动回滚并启动旧版本。" },
               { title: "确认安装后应用关闭、更新没有启动", detail: "更新脚本改为由系统独立拉起，并等脚本真正完成初始化后才退出应用；脚本起不来时应用保持打开并给出提示，不再无声关闭。" },
               { title: "更新文件校验不再依赖 PowerShell 命令模块", detail: "旧的校验方式在部分 Windows PowerShell 环境中找不到哈希命令，覆盖完成后校验失败并回滚；现在改用系统自带的 .NET 哈希实现，校验可以正常完成。" },
-              { title: "旧版本升级路径", detail: "本版暂不提供第7个测试版 / 第8个测试版到 第9个测试版的增量包，两个旧测试版会下载完整安装包升级；第9个测试版安装后，后续版本再恢复增量更新。" },
+              { title: "旧版本升级路径", detail: "本版暂不提供前两个测试版到本版的增量包，两个旧测试版会下载完整安装包升级；本版安装后，后续版本再恢复增量更新。" },
             ],
           },
           {
@@ -3923,13 +4669,6 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
               { title: "设置页更好扫读", detail: "首页最大宽度收到 1080px 并居中，七组卡片按两列排；「更新与公告」单独跨行，窄窗下卡片与关键词改为上下堆叠。" },
               { title: "快速启动的等待更紧凑", detail: "最终帧至少停留约 800ms，内核就绪后再保留约 120ms，随后用 220ms 淡出；完整模式仍是原来的 3 秒最短展示与 640ms 退出。" },
               { title: "主窗口减少启动闪烁", detail: "Tauri 主窗口创建时先保持隐藏，由壳层在启动流程里决定显示或留在托盘，不再先弹一个空窗再补内容。" },
-            ],
-          },
-          {
-            title: "说明",
-            items: [
-              { title: "", detail: "本版刻意不带 4.3.0（第6个测试版） → 4.3.0（第7个测试版）增量：第6个测试版客户端里写死的更新程序仍是旧逻辑，这条增量在它手里还会失败。第6个测试版会退回完整安装包升到本版；本版装好后，后续版本恢复增量。" },
-              { title: "上一测试版的安装版升到本版仍会整包一次", detail: "上一测试版安装版的主程序还带旧标记，本版起两种包统一；这次整包完成后，后续版本恢复安装版增量。" },
             ],
           },
         ],
@@ -3967,6 +4706,13 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
             ],
           },
           {
+            title: "修复",
+            items: [
+              { title: "删除模型后不用再手动刷新", detail: "确认删除后卡片立即消失，文件删除成功会自动回填最新清单；失败才把卡片放回来并说明原因。" },
+              { title: "页面不再抽动", detail: "首屏用固定高度骨架，加载完成不再整块高度突变；鼠标扫过卡片不再上浮；页面切换只做淡入；并发刷新只认最后一次响应。" },
+            ],
+          },
+          {
             title: "优化",
             items: [
               { title: "进入「我的模型」更快", detail: "后端探测与模型目录清单会复用短缓存，页面只拉会话绑定摘要而不是全部历史；重复进入不再每次重新探测、重新扫目录。" },
@@ -3975,19 +4721,6 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
               { title: "安装和卸载不会碰正在运行的模型", detail: "正在加载或已驻留模型时，安装、卸载会被拒绝，避免覆盖被占用的 DLL。" },
               { title: "下载限速更接近设定值", detail: "限速按新下载的字节计算，续传前已有的分片不重复计时；低速档不会明显超过设定值。" },
               { title: "设置页信息更好扫读", detail: "五组卡片直接显示当前摘要与相关关键词，搜索无结果时给出返回五组入口的提示；窄窗自动降为单列。" },
-            ],
-          },
-          {
-            title: "修复",
-            items: [
-              { title: "删除模型后不用再手动刷新", detail: "确认删除后卡片立即消失，文件删除成功会自动回填最新清单；失败才把卡片放回来并说明原因。" },
-              { title: "页面不再抽动", detail: "首屏用固定高度骨架，加载完成不再整块高度突变；鼠标扫过卡片不再上浮；页面切换只做淡入；并发刷新只认最后一次响应。" },
-            ],
-          },
-          {
-            title: "说明",
-            items: [
-              { title: "", detail: "下载并发在应用启动时读取，修改后要重启应用；推理参数要重启当前模型；开机自启要重新登录 Windows 才会真正触发。" },
             ],
           },
         ],
@@ -4046,9 +4779,9 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
           {
             title: "修复",
             items: [
+              { title: "接收测试版更新的开关不生效", detail: "之前开关把测试通道写进配置文件，服务端读回时却只认正式通道，所以日志一直是正式通道，公开库明明有测试版也检测不到。现在测试通道能正常读回并参与检查。" },
               { title: "下载中心没有实时速度和剩余时间", detail: "下载行现在显示平滑后的 MB/s 或 KB/s、已接收/总量，以及按当前速度估算的剩余时间。续传的第一个进度只建立基线，不拿旧分片冒充瞬时速度；速度按 7:3 指数平滑，数字不会每次回调都乱跳。" },
               { title: "下载完成的模型在「我的模型」里不显示", detail: "页面加载时会显示「正在读取本机模型」，不再先把空列表渲染成「本机没有可用模型」；首次扫描目录为空的结果也不再被永久缓存，下载完成后回到这一页刷新即可看到文件。" },
-              { title: "接收测试版更新的开关不生效", detail: "之前开关把测试通道写进配置文件，服务端读回时却只认正式通道，所以日志一直是正式通道，公开库明明有测试版也检测不到。现在测试通道能正常读回并参与检查。" },
             ],
           },
           {
@@ -4095,14 +4828,8 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
               { title: "收尾时说「我改了某个文件」但实际没写，会被打回", detail: "内核会拿摘要里的说法与这次真实的落盘记录对账，对不上就退回一次，要求要么真去改、要么把话说成如实的。" },
               { title: "切到别的页面时，正在等确认的执行不会静默超时", detail: "以前切页会把确认框一起带走，内核干等三分钟按「没人应答」记成拒绝，你只看到它没做。现在切页会当场取消这次执行并说明原因。" },
               { title: "窄窗口下面板会错位、对话区被裁", detail: "最小窗口下右栏仍占着位置，把对话区挤到只剩一百来像素、输入框被切掉。现在按真实可用宽度算，该收的收。" },
-              { title: "窄窗口也能打开右侧工作区", detail: "原先在最小窗口下，右栏只剩三个禁用的图标，「工作区 / 概览」都打不开。现在点一下会打开覆盖在对话区上方的抽屉，点遮罩、按 Esc 或点关闭都能收起；窗口拉宽后自动并回固定右栏，不再把入口禁用。" },
+              { title: "窄窗口也能打开右侧工作区", detail: "原先最小窗口下右栏只剩三个禁用图标，「工作区 / 概览」都打不开。现在点一下会打开覆盖在对话区上方的抽屉，点遮罩、按 Esc 或点关闭都能收起；窗口拉宽后自动并回固定右栏，不再把入口禁用。" },
               { title: "大文件预览的截断说明写错了单位", detail: "原来写「只给前 117.2 KB 字符」，现在写「只给前 120,000 个字符，后面还有多少、全文共多少」。" },
-            ],
-          },
-          {
-            title: "说明",
-            items: [
-              { title: "", detail: "右侧浏览器页签是阅读模式，不是真浏览器：只取正文与链接，不执行页面脚本、不带登录态、不下载图片。要真实渲染请用系统浏览器。" },
             ],
           },
         ],
@@ -4247,7 +4974,10 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
           {
             title: "说明",
             items: [
+              { title: "", detail: "这一版的改动来自读代码与查资料，没有在真实模型上实测过，不能保证在你的机器上更快或更准。" },
               { title: "", detail: "使用 Ollama 时，窗口从后端默认值改为按需申请（默认配置下约 12544 token）。显存较小或使用较老模型的机器，显存占用会增加，可能变慢或提示内存不足。以前这种情况下长任务其实做不完，只是看不出来；现在卡片上会显示实际窗口，不够用时会提示。" },
+              { title: "", detail: "内置引擎的窗口从 8192 提高到 12800；训练窗口比它小的模型会被拉超出训练范围，回答质量会下降。" },
+              { title: "", detail: "普通聊天（非任务模式）这次没有改动。" },
             ],
           },
         ],
@@ -4276,6 +5006,8 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
             title: "说明",
             items: [
               { title: "", detail: "记忆是明文存在本机应用数据目录里的，没有加密；多用户共用一台机器时请自行注意。" },
+              { title: "", detail: "应用被强制结束时，仍在跑的后台命令可能留下没回收的进程。" },
+              { title: "", detail: "工作目录里的经验文件与备忘文件现在对模型只读。" },
             ],
           },
         ],
@@ -4455,19 +5187,30 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
               { title: "启动动画", detail: "启动页补了一整套入场动效——星野两层带视差漂移铺底、一颗流星斜穿画面、八道流光从四周汇入星芒、点燃瞬间炸开一圈强光、三条轨道依次展开后分别以 46 秒 / 64 秒（反向）/ 34 秒缓慢旋转、两颗光点分别以 7.5 秒和 12 秒绕行、字标逐字浮起并有一次金色扫光。全部用 CSS 渐变和 transform / opacity 实现，不新增依赖、不放宽 CSP。" },
               { title: "星芒高光与进度流光", detail: "图标表面有一道斜向高光扫过，进度条上持续有一道流光掠过，内核还在启动时画面不会静止。" },
               { title: "下载能看见“在换源”", detail: "连接阶段直接显示当前下载源，例如“正在连接 ghfast.top（第 2/4 个源）…”，传输阶段在下进度旁标出“源 ghfast.top”。换源不再是一个看不见的幕后动作。" },
-              { title: "多源竞速", detail: "下载前对每个候选源发一个 1 字节的 Range 探测，按“先返回”的顺序下载，不再固定串行地先等官方；官方能在 300 毫秒内响应时直接跳过探测，一行代码的延迟都不加。探测失败不计入 24 小时冷却，只有真正下载失败才冷却。" },
-              { title: "「忽略此版本」可撤销", detail: "横幅右上角关掉就是忽略这一版，不再弹；设置页「版本更新」新增「已忽略 vX」一行，清除后下次检查会重新提示。" },
-              { title: "升级回滚说清楚", detail: "装完之后 15 分钟内对一次账，不再等 6 小时。版本没上来时区分两种情况——“没装上（权限确认被拒 / 安装中断）”和“装上了但新版本没起来，已回滚”，后者直接告诉你回滚到了哪一版，并给一个重新下载按钮。" },
-              { title: "灰度排队可见", detail: "更新在灰度放量时，“立即检查”会说“vX 正在灰度发布（当前覆盖 N%），还没轮到这台”，而不是一句干巴巴的“已是最新版本”。" },
+              { title: "多源竞速", detail: "下载前对每个候选源发一个 1 字节的探测，谁先返回就先下，不再固定先等官方。官方能在 300 毫秒内响应时完全跳过探测，所以好网络下一点都不会变慢。探测失败不计入 24 小时冷却，只有真正下载失败才冷却。" },
+              { title: "「忽略此版本」可撤销", detail: "横幅右上角关掉就是忽略这一版，不再弹；设置页「版本更新」多了「已忽略 vX」一行，清除后下次检查会重新提示。" },
+              { title: "升级回滚说清楚", detail: "装完之后 15 分钟就对账一次，不再拖到 6 小时。结果分两种——一种是真的没装上（权限确认被拒、安装中断），另一种是装上了但新版本没能起来、已经回滚，后者会直接告诉你回滚到了哪一版，并给一个重新下载按钮。" },
+              { title: "灰度排队看得见", detail: "更新在灰度放量时，点“立即检查”会说“vX 正在灰度发布（当前覆盖 N%），还没轮到这台，放量后会自动提示”，而不是显示“已是最新版本”。" },
             ],
           },
           {
             title: "变更",
             items: [
               { title: "启动页至少展示 3 秒", detail: "以前入场动画要 1.2 秒才拼完，而本机内核一就绪只等 0.2 秒就开始收场，用户看到的只是半成品；现在入场 2.1 秒走完，启动页最短展示 3.0 秒，就绪后再停 0.6 秒才淡出，正常启动约 3.6 秒收场。内核慢时按真实进度继续等待，不提前跳过、不假装就绪。" },
-              { title: "增量改成一条链", detail: "每个 Release 只带一条「上一版 → 这一版」的增量，一个 Tianshu-chain.json.gz 链条索引累积全部一步增量。从 1.0.0 升 1.0.3 就走 1.0.1、1.0.2、1.0.3 三截，逐段还原完只重启一次。Release 资产不再随版本数膨胀，构建也只跑一次 bsdiff。" },
-              { title: "链条索引纳入签名", detail: "索引本身的 SHA256 写进被签名的 SHA256SUMS.txt，每段增量的校验值再来自这份索引；索引对不上就不用增量，直接走完整包。链路断开、步数超过 32、总体积超过 160MB 都会自动退回完整包。" },
-              { title: "", detail: "由 3.15.0（第7个测试版）转正，内容与该测试版一致；测试版记录保留在下方。" },
+              { title: "一个 Release 只带一条增量", detail: "只覆盖“上一版 → 这一版”。版本越攒越多也不会让每个 Release 背上一堆补丁包，构建只跑一次 bsdiff，发布资产也不再膨胀。" },
+              { title: "跨版本逐段还原", detail: "从 1.0.0 升到 1.0.3 就走 1.0.1、1.0.2、1.0.3 三截，每截在本地先还原出中间版本，全部完成后一次重启替换。中途任何一截失败都会退回完整包，不会留下半成品。" },
+              { title: "链条索引也签名", detail: "索引 Tianshu-chain.json.gz 的 SHA256 写进被签名的 SHA256SUMS.txt，每段增量的校验值来自这份索引；索引被换就直接不用增量。链路断开、超过 32 步或总体积超过 160MB 时自动改用完整安装包。" },
+            ],
+          },
+          {
+            title: "修复",
+            items: [
+              { title: "下载不再卡在「正在连接下载地址…」", detail: "以前官方直连排第一，而每个下载地址都没有“连接 / 收响应头”的截止时间，只有一个 30 分钟的整体超时。国内直连 GitHub 常见“TCP 连上了但响应头不来”，界面就一直停在连接这一步。现在每个源 12 秒内拿不到响应头就判失败，立刻换下一个源；连不上也不再在同一个源上重试，四个源走完最多约一分钟。" },
+              { title: "点「重启并升级」不再长时间没反应", detail: "已经下好完整安装包时，安装不再回头去联网准备增量包；增量准备单独给了 20 秒预算，超时立刻改走整包。" },
+              { title: "失败后不再只能干等", detail: "下载失败的横幅多了「用浏览器下载」，只打开公开仓库的 Release 页面，可以用自己的浏览器或下载器拿安装包。" },
+              { title: "升级结果有回音", detail: "升级成功后的第一次启动会提示“已升级到 vX”；同一份结果只提示一次，不会每次开窗都弹。" },
+              { title: "换密钥不再一刀切", detail: "客户端内置多把可信公钥逐个尝试，轮换签名密钥时旧钥保留，避免过渡期的老包全部被判成不可信。" },
+              { title: "同一版本两次起不来就改走完整包", detail: "客户端会记安装失败次数，到两次以后这一版不再提供增量，直接下完整安装包，避免在同一个坏补丁上反复赌。" },
             ],
           },
           {
@@ -4476,26 +5219,12 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
               { title: "启动动画可随时跳过", detail: "「跳过启动动画」按钮全程常驻，Esc 随时生效，跳过后直接落到最终帧继续等内核。" },
               { title: "跟随系统动效偏好", detail: "系统开启「减少动态效果」时不播放长动画，整套入场压成 420ms 的快速淡入。" },
               { title: "内核连不上不拖时间", detail: "错误态不套用最短展示，立即显示原因与「重新连接」，同时收掉流星、流光等一次性光效。" },
-              { title: "全源失败给出明确结论", detail: "提示改成“N 个下载地址都没连上（每个最多等 12 秒）”，不再是笼统的“下载失败”，并直接告诉用户下一步能点什么。" },
+              { title: "全源失败给出明确结论", detail: "提示改成“N 个下载地址都没连上（每个最多等 12 秒）”，不再是笼统的“下载失败”。" },
               { title: "确认框不再静默", detail: "点「确认重启」后显示“正在准备升级，通常几秒内会弹系统权限确认；超过半分钟没动静就是卡住了，可以改用「打开文件夹」手动安装”。" },
-              { title: "更新公告分通道呈现", detail: "正式版通道只列正式版公告，同一个版本的第1个测试版 / 第2个测试版已经合并成这一条正式版公告；测试版通道仍按版本逐条列出。只有测试版、尚未转正的版本不会再出现在正式版公告里。" },
               { title: "安装失败给三条出路", detail: "安装器没起来、系统权限确认被拒或安装脚本报错时，横幅不再只弹一条会消失的提示，而是常驻列出「重试安装 / 打开文件夹手动装 / 下次退出时自动装」；包没有签名时不提供第三条，避免承诺做不到的事。" },
-              { title: "断流自动重连，不用手点", detail: "同源续传从“只重试一次、等 0.5 秒”改成“最多重试两次、退避 1 秒 / 3 秒”，断流、超时、写盘失败都会先退避重连，仍不行才换源；已下到的字节一律保留。" },
-              { title: "速度不再是跳数字", detail: "下载速度改成指数平滑，停住就收敛到 0，不再残留一个 20MB/s；剩余时间只在最后 30 秒才显示，避免“剩 8 分钟”的压抑感。" },
-              { title: "整包下完后台准备增量", detail: "完整包校验通过后，后台用 20 秒预算把增量计划准备好；下次点「重启并升级」是零等待，准备失败也只写日志，不影响已经可用的整包。" },
-            ],
-          },
-          {
-            title: "修复",
-            items: [
-              { title: "下载不再卡在「正在连接下载地址…」", detail: "以前官方直连排第一、HTTP 客户端整体超时 30 分钟，而每个源都没有“连接 / 收响应头”的截止时间；国内直连 GitHub 常见“TCP 连上了但响应头不来”，界面就一直停在连接。现在每个源 12 秒内拿不到响应头就判失败，立刻换下一个源；连不上也不再在同一个源上重试，四个源走完最多约一分钟。" },
-              { title: "点「重启并升级」不再长时间没反应", detail: "已经下好完整安装包时，安装不再回头去联网准备增量包；增量准备单独给了 20 秒预算，超时立刻改走整包，不再让界面挂在那里。" },
-              { title: "失败后不再只能干等", detail: "下载失败的横幅多了「用浏览器下载」，只打开公开仓库的 Release 页面，可以用自己的浏览器或下载器拿安装包。" },
-              { title: "「设置 → 更新公告」按通道取数", detail: "当前版本卡片以前固定读全量公告，正式版通道下同号测试版又已经从列表里滤掉，结果合并后的正式版公告哪儿都看不到。现在当前版本这一条也按通道取数——正式版通道下读的就是第1个测试版 / 第2个测试版合并后的那一条；只有你自己正在跑测试版时，才回退显示本版公告。" },
-              { title: "正式版公告不会再混进测试版", detail: "发版前多了一道自动校验，正式版公告数据里只要出现测试版 / 候选版条目就直接判失败。" },
-              { title: "升级结果有回音", detail: "升级成功后的第一次启动会提示“已升级到 vX”；同一份结果只提示一次，不会每次开窗都弹。" },
-              { title: "更新签名支持密钥轮换", detail: "客户端内置多把可信公钥并逐个尝试，换钥时旧钥保留，免得上一次过渡期把老包一刀切掉。" },
-              { title: "同一版本两次起不来就改走完整包", detail: "记下安装失败次数，到两次后这一版不再给增量，直接下完整安装包，避免反复赌同一个坏补丁。" },
+              { title: "断流自动重连，不用手点", detail: "同一个源续传从“只重试一次、等 0.5 秒”改成“最多重试两次、退避 1 秒 / 3 秒”，断流、超时、写盘失败都先退避重连，仍不行才换源，已下到的字节一律保留。" },
+              { title: "速度不跳数字、剩余时间不乱报", detail: "下载速度改成指数平滑，停住就收敛到 0；剩余时间只在最后 30 秒才显示，不拿“剩 8 分钟”劝退人。" },
+              { title: "整包下完后台准备增量", detail: "完整包校验通过后，后台用 20 秒预算把增量计划准备好；下次点「重启并升级」零等待，准备失败也只写日志，不影响已经可用的整包。" },
             ],
           },
         ],
@@ -4503,20 +5232,18 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
       {
         version: "3.14.0",
         date: "2026-11-24",
-        title: "停在第7个测试版/第8个测试版的客户端能自动升级上来",
+        title: "安装条件不满足时不再显示“重启并升级”：绿色版、安装包校验缺失或目标版本不高于当前时，横幅直接说明原因，…",
         sections: [
-          {
-            title: "修复",
-            items: [
-              { title: "停在第7个测试版/第8个测试版的客户端能自动升级上来", detail: "这两个版本自带的安装前比较会把测试版.N 截掉，3.13.0（第9个测试版）和 3.13.0（第7个测试版）都被看成 3.13.0，于是检查更新说“可更新”、点升级又说“不执行同版本覆盖”，永远装不上；本版把版本线推进到 3.14.0，旧客户端按基础版本判断会认到更高版本，点一次“重启并升级”即可完成，不必再手动装包。" },
-              { title: "", detail: "停在两个此前测试版（第 7、第 9 个）的客户端可以正常升级了：旧版本把这两个测试版都当成 3.13.0，检查更新说可更新、点安装又说同版本不能覆盖，所以一直卡住。本版换到 3.14.0 版本线，旧客户端会正确认到更高版本，点“重启并升级”就能装上来，不用再手动运行安装包。" },
-            ],
-          },
           {
             title: "变更",
             items: [
-              { title: "安装条件不满足时不再显示升级按钮", detail: "应用内安装被拒（绿色版、安装包校验缺失、目标版本不高于当前）时，横幅直接显示原因并把主按钮换成“打开文件夹手动安装”，不再出现“不能同版本覆盖”的红字和亮着的“重启并升级”同时存在。" },
               { title: "", detail: "安装条件不满足时不再显示“重启并升级”：绿色版、安装包校验缺失或目标版本不高于当前时，横幅直接说明原因，主按钮换成“打开文件夹手动安装”，不会再出现红色提示和升级按钮同时显示。" },
+            ],
+          },
+          {
+            title: "修复",
+            items: [
+              { title: "", detail: "停在两个此前测试版（第 7、第 9 个）的客户端可以正常升级了：旧版本把这两个测试版都当成 3.13.0，检查更新说可更新、点安装又说同版本不能覆盖，所以一直卡住。本版换到 3.14.0 版本线，旧客户端会正确认到更高版本，点“重启并升级”就能装上来，不用再手动运行安装包。" },
             ],
           },
         ],
@@ -4524,74 +5251,62 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
       {
         version: "3.13.0",
         date: "2026-11-24",
-        title: "正式版只从测试版转正",
+        title: "设置页新增“清理更新缓存”：删除已下载的安装包、增量包和检查缓存，并显示释放空间；不会影响模型、会话与设…",
         sections: [
+          {
+            title: "新增",
+            items: [
+              { title: "", detail: "设置页新增“清理更新缓存”：删除已下载的安装包、增量包和检查缓存，并显示释放空间；不会影响模型、会话与设置。" },
+            ],
+          },
           {
             title: "变更",
             items: [
-              { title: "正式版只从测试版转正", detail: "测试版观察期内没有新 bug 后自动转成正式版，正式版不再直接从开发分支发布。" },
-              { title: "版本与产物命名规范统一", detail: "文档统一为实际的 Tianshu-* 资产名和 bump-version.py 流程，补上增量包命名、界面/内核版本一致性和公开镜像 draft-first 规则。" },
-              { title: "灰度策略纳入签名", detail: "时间表与固定百分比都会写进被签名的校验文件；正文只负责展示，改正文不会改变实际放量范围。" },
-              { title: "自动安装只认验过签名的包", detail: "校验文件签名缺失或取不到时，安装包仍可手动安装，但不再写入“退出即安装”标记，也不会在应用内自动接管；增量升级直接改安装目录，必须通过签名校验，否则回落到完整安装包。" },
-              { title: "增量覆盖计划加了边界校验", detail: "计划文件放在用户目录、提权后才会执行，现在壳层在执行前校验版本、还原目录、备份目录与每个文件路径都落在安装目录内，避免被替换的计划借系统权限写到别处。" },
+              { title: "", detail: "正式版改由测试版观察期满后自动转正，不再从开发分支直接发正式版。" },
               { title: "", detail: "统一版本与产物命名规范：Tianshu-* 资产名、bump-version.py 流程、增量包命名和公开镜像 draft-first 规则。" },
+              { title: "", detail: "灰度策略写进被签名的校验文件；正文只负责展示，改正文不会改变实际放量范围。" },
+              { title: "", detail: "自动安装只接受通过签名校验的安装包；签名缺失或取不到时可以手动安装，但不会自动接管。" },
+              { title: "", detail: "增量升级必须通过签名校验，否则自动回落到完整安装包。" },
+              { title: "", detail: "增量覆盖前会再校验一次文件路径都落在安装目录内。" },
             ],
           },
           {
             title: "修复",
             items: [
-              { title: "升级后不再提示旧版本", detail: "升级到新版本后会丢弃升级前的检查缓存，按当前版本重新判断；不会再出现当前已是 3.12.1、却提示“发现新版本 3.12.0”的情况。" },
-              { title: "旧缓存不再触发安装报错", detail: "缓存里的版本比当前版本旧时直接作废，避免点“重启并升级”时提示取不到校验值。" },
-              { title: "升级后自动清旧包", detail: "升级到新版本后自动清理上一次留下的安装包和旧缓存，避免下错版本的文件长期占用磁盘。" },
-              { title: "版本不一致会被发现", detail: "侧栏版本改为读取后台内核实际上报的版本；界面组件与内核版本对不上时，设置页会提示“安装可能不完整”，建议用完整安装包覆盖安装，不再两边各显示一个版本号。" },
-              { title: "增量包定位修正", detail: "增量包就绪后点“下载文件”会定位到增量包本身，不再打开给安装器用的 apply-plan 文件。" },
-              { title: "增量里的新增文件不再被漏掉", detail: "当补丁清单标明旧版本没有该文件时，允许从空文件生成，并继续校验新文件 SHA256；不会因为增量包新增了文件就整包还原失败。" },
-              { title: "校验文件改为镜像兜底", detail: "SHA256SUMS.txt 和签名文件以前只走 GitHub 官方资产地址，国内网络下容易超时，安装包能下完却始终拿不到校验值；现在改为和安装包一样“官方优先、镜像兜底”，逐个源尝试，拿不到才判定失败。" },
-              { title: "校验失败能看出原因", detail: "区分 Release 没有校验文件、官方与镜像都没取到、校验文件里没有这个安装包，不再统一显示“这一版没有取到校验值”。" },
-              { title: "已下载包不会被误删", detail: "启动时恢复已下载安装包、升级后对账都使用同一套测试版比较规则，避免把更高版本的测试包当成过期文件。" },
-              { title: "升级结果判断修正", detail: "当前是第7个测试版时不会误报已经升级到第8个测试版。" },
-              { title: "下载卡在某个百分比不再前进", detail: "单次读取以前没有超时，镜像、CDN 或 HTTP/2 连接被中间层静默挂住时会一直等到 30 分钟整体超时才报错，界面看起来就是永远卡住；现在 20 秒没有收到任何字节就判定连接卡死，自动换新连接从已下进度续传。" },
-              { title: "断流后不从 0 重下", detail: "单流下载每次重试都按 .part 的实际长度续传；分片补不齐时会先把从 0 开始连续下完的分片拼成 .part 再交给单流，四十几 MB 不会再因为一次卡死整包重来。" },
-              { title: "模型下载同样加看门狗", detail: "模型下载器整体超时是 24 小时、单次读取也没有上限，连接卡住时同样不报错；现在与更新下载一致，20 秒无数据即重连并保留已下载分片。" },
-              { title: "切换更新通道立即生效", detail: "检查结果的内存缓存以前不按通道区分，从稳定版切到测试版后最长 30 分钟仍显示旧通道的版本，甚至拿旧通道的包去下载；现在内存缓存与跨启动缓存都按通道隔离，切换后下一次检查就用新通道。" },
-              { title: "已下好的旧包不再顶替新版本", detail: "发布了更高版本后，之前下好的安装包仍会被当成“已就绪”，点升级装上去的还是上一版；现在包版本低于最新版时会重新准备，并撤掉“退出即安装”的标记。" },
-              { title: "下载状态不被旧任务覆盖", detail: "暂停后马上重新开始下载时，上一次任务的收尾可能把新任务改成“已暂停”；现在每次下载带代际号，旧任务回来不再改状态。" },
-              { title: "增量不会漏删旧文件", detail: "新版本里删掉的文件以前只覆盖不删除，安装目录会一直留着旧组件；现在增量清单带删除列表，覆盖脚本先备份再删除，回滚时一并恢复。" },
-              { title: "增量回滚更完整", detail: "覆盖失败时，本次新增的文件以前会留在安装目录；现在按“新增、覆盖、删除”三类分别回滚。" },
+              { title: "", detail: "升级到新版本后丢弃升级前的更新检查缓存，按当前版本重新判断，不会再出现“当前已是 3.12.1、却提示发现 3.12.0”的情况。" },
+              { title: "", detail: "缓存里的版本比当前版本旧时直接作废，避免点“重启并升级”时提示取不到校验值。" },
+              { title: "", detail: "升级到新版本后自动清理上一次留下的安装包和旧缓存，避免旧包长期占用磁盘。" },
+              { title: "", detail: "侧栏版本改为读取后台内核实际上报的版本；界面组件和内核版本不一致时，设置页会提示安装可能不完整，建议用完整安装包覆盖。" },
+              { title: "", detail: "增量包就绪后点“下载文件”会定位到增量包本身，不再打开 apply-plan 文件。" },
+              { title: "", detail: "补丁清单标明旧版本没有某个文件时，允许从空文件生成并继续校验新文件 SHA256，不会因为增量里新增了文件就整包还原失败。" },
               { title: "", detail: "校验文件不再只走 GitHub 官方资产地址：SHA256SUMS.txt 与签名文件改为和安装包一样“官方优先、镜像兜底”，逐个源尝试；国内网络下官方资产域名超时时，会自动换公共镜像，不再出现安装包下完了却因为没有校验值而不能自动升级。" },
-            ],
-          },
-          {
-            title: "新增",
-            items: [
-              { title: "清理更新缓存", detail: "设置页新增“清理更新缓存”，一键删除已下载的安装包、增量包和检查缓存，并显示释放了多少空间；不会动模型、会话与设置。" },
-              { title: "", detail: "设置页新增“清理更新缓存”：删除已下载的安装包、增量包和检查缓存，并显示释放空间；不会影响模型、会话与设置。" },
+              { title: "", detail: "校验失败会说明具体原因：Release 没有校验文件、官方与镜像都没取到、校验文件里没有这个安装包，三种情况分开提示，不再统一显示“这一版没有取到校验值”。" },
+              { title: "", detail: "恢复已下载安装包时使用同一套比较规则，避免重启后把更高版本的测试包当成过期文件清掉。" },
+              { title: "", detail: "下载中途卡住不再无限等待：20 秒没有收到数据就自动重连，并从已下载的部分继续，不会停在某个百分比。" },
+              { title: "", detail: "断流后不再从 0 重下：单流下载与分片下载都会保留已下载进度，四十几 MB 的安装包不会因为一次卡死整包重来。" },
+              { title: "", detail: "模型下载也有同样的卡死保护：连接没有数据时自动重连，保留已下载分片。" },
+              { title: "", detail: "切换更新通道立即生效：从稳定版切到测试版后，不会再用上一个通道的检查结果，也不会拿错通道的包去下载。" },
+              { title: "", detail: "已下好的旧包不会顶替新版本：发布更高版本后，会重新准备最新的安装包，而不是装上一版再升一次。" },
+              { title: "", detail: "暂停后马上继续下载，不会再出现状态一直停在“已暂停”。" },
+              { title: "", detail: "增量升级会删掉新版本里已经去掉的文件，不再残留旧组件。" },
+              { title: "", detail: "增量覆盖失败时，会连本次新增的文件一起回滚。" },
             ],
           },
           {
             title: "优化",
             items: [
-              { title: "增量优先自动生效", detail: "发现新版本后先尝试约 5–6MB 的增量包，下载、校验并还原成功就直接待重启；失败才回落到完整安装包。之前自动下载和手动“开始下载”都会先拉 47.8MB 全量包，增量只在点“重启并升级”时才用。" },
-              { title: "多连接分片下载", detail: "参考 aria2 / axel 的 Range 分片思路，完整安装包默认 8 条连接并行下载、增量包 4 条，全部完成后按顺序合并并校验 SHA256；单连接被限速时速度可接近线性叠加。暂停后保留分片，继续时只补没下完的部分。" },
-              { title: "官方直连优先、镜像兜底", detail: "实测公共 GitHub 镜像常比官方直连更慢，默认改为先连官方地址，连不上再依次尝试加速前缀；增量包也走同一套候选地址，不再只走一条直连。" },
-              { title: "暂停增量后继续", detail: "暂停增量包再点继续，会接着补增量，不会重新拉完整安装包。" },
-              { title: "跨版本升级也能走增量", detail: "发布时为最近三个正式版分别生成直连目标版的增量包，不再只对接上一个正式版；从更早版本升级、跨过多个版本时也能命中，匹配不到才回退完整安装包。" },
-              { title: "灰度可以按时间放量", detail: "支持 rollout: 5@0h,25@24h,100@72h 这类时间表，发布后按经过时间逐步扩大范围；仍然是按安装 ID 稳定分桶，同一台机器不会忽隐忽现。" },
-              { title: "增量不划算时直接走全量", detail: "当前版本的增量包体积接近完整包时，客户端不再多走一次下载、还原和回退流程，直接下载完整安装包。" },
-              { title: "跨多个版本可以链式增量", detail: "发布时除最近三个正式版的直连补丁外，再为最近五个正式版生成逐级补丁；客户端在增量资产里找最短路径，能直连就一步到位，没有直连才按 .0 → .1 → .2 → .3 → .4 逐级还原。跨过多个版本的旧客户端也能少下完整包。" },
-              { title: "链式还原每一步都对得上", detail: "后一步读取前一步还原出的中间版本，不再拿安装目录里的旧文件硬套；每一步都校验旧文件和新文件哈希，任何一步版本不连续或还原失败就整条链作废并回退完整安装包。" },
-              { title: "链式路径有上限", detail: "最多走 6 步，且整条路径的补丁总体积接近完整包时直接下载完整安装包，避免为了省几 MB 承担过长的还原链。" },
-              { title: "上一测试版也能直连增量", detail: "发布时额外生成“上一个测试版 → 目标版”的直连补丁，测试用户不用每次下载完整安装包；正式版直连与逐级链保持不变。" },
-              { title: "小文件共用镜像冷却", detail: "校验文件、签名文件与更新策略读取共用同一套镜像回退和失败冷却，减少重复等待。" },
-              { title: "灰度按时间自己往前走", detail: "检查结果只缓存放量策略，界面每次读取都按当前时间重算；放量从 30% 提到 100% 后不必等下一次请求接口，也不会把“暂未放量”缓存一整天。" },
-              { title: "版本号按功能换线", detail: "版本脚本新增 --next测试版 / --next-patch / --next-feature / --next-major 与 --dry-run：同一功能继续递增测试版，开始新功能自动进到下一个次版本的第1个测试版（3.13.0（第10个测试版） → 3.14.0（第1个测试版）），不再把所有改动都叠在一条测试版序列上；同时拒绝把版本号改小。" },
+              { title: "", detail: "发现新版本后先下载约 5–6MB 的增量包，成功就直接待重启；失败才回落到完整安装包，不再默认先拉 47.8MB。" },
+              { title: "", detail: "完整安装包默认 8 条连接并行分片下载，增量包 4 条，完成后合并并校验 SHA256；暂停后保留分片，继续时只补未完成部分。" },
+              { title: "", detail: "更新地址改为官方直连优先，连不上再走公共加速前缀；增量包也使用同一套地址。" },
+              { title: "", detail: "发布时为最近三个正式版分别生成直连目标版的增量包，不再只对接上一个正式版；从更早版本升级、跨过多个版本时也能命中，匹配不到才回退完整安装包。" },
+              { title: "", detail: "灰度支持 rollout: 5@0h,25@24h,100@72h 这类时间表，发布后按经过时间逐步扩大范围；仍然是按安装 ID 稳定分桶，同一台机器不会忽隐忽现。" },
+              { title: "", detail: "当前版本的增量包体积接近完整包时，客户端直接下载完整安装包，不再多走一次还原和回退流程。" },
               { title: "", detail: "发布时除最近三个正式版的直连补丁外，再为最近五个正式版生成逐级补丁；客户端在增量资产里找最短路径，能直连就一步到位，没有直连才按 .0 → .1 → .2 → .3 → .4 逐级还原。" },
-            ],
-          },
-          {
-            title: "说明",
-            items: [
-              { title: "", detail: "第7个测试版、第8个测试版升级到第9个测试版仍需手动安装一次；第9个测试版之后测试版之间的自动升级恢复正常。" },
+              { title: "", detail: "后一步读取前一步还原出的中间版本，不再拿安装目录里的旧文件硬套；每一步都校验旧文件和新文件哈希，任何一步版本不连续或还原失败就整条链作废并回退完整安装包。" },
+              { title: "", detail: "最多走 6 步；整条路径的补丁总体积接近完整包时直接下载完整安装包，避免为了省几 MB 承担过长的还原链。" },
+              { title: "", detail: "上一测试版增加一条直连目标的增量包：从上一测试版升到目标测试版不用再下载完整安装包；正式版之间的直连与逐级链保持不变。" },
+              { title: "", detail: "校验文件、签名文件和更新检查里的策略读取共用同一套镜像回退与失败冷却，减少重复等待。" },
+              { title: "", detail: "灰度放量按发布时间自动推进，放量提高后不用等下一次检查。" },
             ],
           },
         ],
@@ -5209,6 +5924,7 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
           {
             title: "说明",
             items: [
+              { title: "", detail: "仍然是 Tauri 2 + React + C# 本机内核，只复刻 Miuix 的颜色、圆角、字阶和组件形态，没有引入 Compose 运行时，也没有换底层。" },
               { title: "", detail: "已在 1440×900 与 1295×829 两档宽度下用浏览器预览逐页检查，clientWidth === scrollWidth，无横向溢出；深色令牌同步更新。" },
             ],
           },
@@ -5231,6 +5947,7 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
             title: "说明",
             items: [
               { title: "", detail: "界面是 Miuix / HyperOS 视觉规范的 React 实现，不是把 Kotlin Compose 的 Miuix 组件库塞进 Tauri 壳；模型、下载、会话与推理仍走原来的 C# 本机内核。" },
+              { title: "", detail: "已在 1440×900 与 1295×829 两档宽度下用浏览器预览逐页检查，页面无横向溢出；真实 Windows 包的首屏握手需在发布后复验。" },
             ],
           },
         ],
@@ -5519,6 +6236,7 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
               { title: "对话页不再整块套白色卡片", detail: "时间线直接落在窗口底色上：纯色底时是 #F7F7F7，云母/亚克力时就是材质本身。会话计划、空状态说明、输入器保留为白色卡片 —— 层次回到 MIUIX 的「#F7F7F7 页面 + #FFFFFF 卡片」，也终于能让材质在对话页看得见（之前三栏全是卡片，只有 12px 缝隙透出材质）。" },
               { title: "左侧导航图标全部重画", detail: "模型＝三层堆叠、对话＝带尾巴的气泡、下载＝箭头 + 收纳托盘、关于＝圆环 + i。统一 24 格坐标系、1.5px 描边、圆角端点，替换掉之前用矩形/椭圆/文字硬凑出来的四个形状（那个\"i\"其实是文本框里的字）。" },
               { title: "", detail: "输入器里的「询问」「未选择模型」胶囊改用次层灰：白卡上再用白色胶囊会直接消失。" },
+              { title: "", detail: "两处滚动区域显式关闭横向滚动，避免内容把列宽撑开。" },
             ],
           },
         ],
@@ -5574,6 +6292,7 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
             title: "变更",
             items: [
               { title: "", detail: "关于页的说明块改用标准卡片样式（16 圆角、16 内边距、无描边），卡片间距 12、页面留白不变。" },
+              { title: "", detail: "右侧「外观 / 反馈」卡片同样直接落在底色上，材质在它们之间的缝隙里同样可见。" },
             ],
           },
         ],
@@ -6408,6 +7127,8 @@ export const releaseHistoryStable: ReleaseHistoryGroup[] = [
             title: "说明",
             items: [
               { title: "", detail: "图标栏四个图标是手画矢量（层叠矩形 / 气泡 / 下载箭头 / 圆点），不依赖图标字体，避免字体缺失变豆腐块。" },
+              { title: "", detail: "对话的模型加载与流式输出仍未接上；界面上的禁用态是真实的，没有假点击反馈。" },
+              { title: "", detail: "仍然固定浅色主题；系统深色跟随与自绘标题栏放下一个版本。" },
             ],
           },
         ],

@@ -24,21 +24,25 @@ function eta(seconds: number | null | undefined) {
 }
 function stateLabel(job: DownloadJob) {
   if (job.state === 0) return '下载中'
+  if (job.state === 4) return '排队中'
   if (job.state === 1) return '已完成'
   if (job.state === 3) return '已取消'
   return '失败'
 }
 function stateChip(job: DownloadJob) {
   if (job.state === 0) return 'accent'
+  if (job.state === 4) return 'warn'
   if (job.state === 1) return 'success'
   if (job.state === 3) return 'warn'
   return 'danger'
 }
+const active = (job: DownloadJob) => job.state === 0 || job.state === 4
 
 export function DownloadsPage({ jobs, refresh, toast, onOpenLibrary }: { jobs: DownloadJob[]; refresh: () => void; toast: (message: string) => void; onOpenLibrary?: () => void }) {
   const [directory, setDirectory] = useState<ModelDirectoryState | null>(null)
   useEffect(() => { void api.modelDirectory().then(setDirectory).catch(() => {}) }, [])
   const running = jobs.filter(j => j.state === 0)
+  const queued = jobs.filter(j => j.state === 4)
   const done = jobs.filter(j => j.state === 1)
   const failed = jobs.filter(j => j.state === 2 || j.state === 3)
   const used = jobs.reduce((sum, j) => sum + (j.state === 1 ? j.bytes : 0), 0)
@@ -57,7 +61,7 @@ export function DownloadsPage({ jobs, refresh, toast, onOpenLibrary }: { jobs: D
         <div className="page-head-copy">
           <div className="eyebrow">Downloads</div>
           <h1 className="page-title">下载中心</h1>
-          <p className="page-sub">断点续传 · 失败自动换源 · 写入磁盘前校验 SHA256、文件体积与 GGUF 结构；源站未提供 SHA256 时不标记为完成。</p>
+          <p className="page-sub">1–3 路并发 · 排队与取消 · 重启恢复未完成任务 · 断点续传；写入磁盘前校验 SHA256、文件体积与 GGUF 结构，源站未提供 SHA256 时不标记为完成。</p>
         </div>
         <div className="head-actions">
           <button className="btn ghost" onClick={refresh}><DownloadCloud />刷新</button>
@@ -82,7 +86,7 @@ export function DownloadsPage({ jobs, refresh, toast, onOpenLibrary }: { jobs: D
                 <div className="download-name">{job.modelName}</div>
                 <div className="download-sub">
                   {job.fileName}
-                  {job.state !== 0 ? ` · ${job.message}` : ''}
+                  {job.state !== 0 && job.state !== 4 ? ` · ${job.message}` : ''}
                 </div>
               </div>
               <div className="progress-wrap">
@@ -99,9 +103,15 @@ export function DownloadsPage({ jobs, refresh, toast, onOpenLibrary }: { jobs: D
                     <span>{eta(job.etaSeconds) ? `剩余 ${eta(job.etaSeconds)}` : '剩余时间计算中'}</span>
                   </div>
                 )}
+                {job.state === 4 && (
+                  <div className="progress-detail">
+                    <span>前面还有 {Math.max(0, (job.queuePosition || 1) - 1)} 个任务</span>
+                    <span>等待空闲位</span>
+                  </div>
+                )}
               </div>
               <div className="download-action">
-                {job.state === 0 ? <button className="btn ghost sm" onClick={() => void cancel(job)}><CircleStop />取消</button> :
+                {active(job) ? <button className="btn ghost sm" onClick={() => void cancel(job)}><CircleStop />取消</button> :
                   <span className={`chip ${stateChip(job)}`}>{job.state === 1 ? <CheckCircle2 /> : <Clock3 />}{stateLabel(job)}</span>}
               </div>
             </article>
@@ -121,6 +131,7 @@ export function DownloadsPage({ jobs, refresh, toast, onOpenLibrary }: { jobs: D
           <div className="side-title">队列概览</div>
           <div className="metric-row">
             <div className="metric"><div className="metric-label">进行中</div><div className="metric-value">{running.length}</div></div>
+            <div className="metric"><div className="metric-label">排队中</div><div className="metric-value">{queued.length}</div></div>
             <div className="metric"><div className="metric-label">已完成</div><div className="metric-value">{done.length}</div></div>
             <div className="metric"><div className="metric-label">失败 / 取消</div><div className="metric-value">{failed.length}</div></div>
             <div className="metric"><div className="metric-label">已占用</div><div className="metric-value" style={{ fontSize: 14 }}>{bytes(used)}</div></div>

@@ -67,6 +67,47 @@ export function WorkspacePanel({ active, toast, tasks, goal }: {
     void api.workspaceInfo().then(setInfo).catch(() => { /* 统计取不到不影响列目录 */ })
   }, [active])
 
+  // 文件监听：agent 写文件、重命名、删除后，当前页最迟 2 秒内自己刷新。
+  // 只轮询 revision；revision 没变不拉任何内容，避免每 2 秒把整棵树和预览重读一遍。
+  useEffect(() => {
+    if (!active || (tab !== 'files' && tab !== 'preview' && tab !== 'changes')) return
+    let stopped = false
+    let last = -1
+
+    const tick = async () => {
+      let revision: number
+      try {
+        revision = (await api.workspaceRevision()).revision
+      } catch {
+        return
+      }
+      if (stopped) return
+      const changed = last >= 0 && revision !== last
+      last = revision
+      if (!changed) return
+
+      if (tab === 'files') {
+        void loadTree(path)
+        void api.workspaceInfo().then(next => { if (!stopped) setInfo(next) }).catch(() => { /* 统计失败不影响文件列表 */ })
+      } else if (tab === 'changes') {
+        void reloadChanges()
+      } else if (file) {
+        try {
+          const data = await api.workspaceFile(file.relativePath)
+          if (stopped) return
+          setFile(data.file)
+          setError(data.error || '')
+        } catch (e) {
+          if (!stopped) setError(e instanceof Error ? e.message : '读文件失败')
+        }
+      }
+    }
+
+    void tick()
+    const timer = window.setInterval(() => { void tick() }, 2000)
+    return () => { stopped = true; window.clearInterval(timer) }
+  }, [active, tab, path, file?.relativePath])
+
   // 任务页打开时每 2 秒对一次登记表：子任务是从内核的另一条执行里跑的，面板只能看登记，不能自己算
   useEffect(() => {
     if (!active || tab !== 'tasks') return

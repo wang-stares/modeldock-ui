@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type Ref } from 'react'
 import { Check, Copy, Download, ExternalLink, FolderOpen, Megaphone, RefreshCw, X } from 'lucide-react'
 import { api, installUpdate } from '../api'
 import type { UpdateCheck, UpdateDownload } from '../types'
@@ -237,8 +237,11 @@ function InstallConfirm({ busy, onConfirm, onCancel }: {
   )
 }
 
-/** 启动时检测到新版本后的轻提示：进度、暂停/继续、重启升级都在横幅里完成，细节进设置页。 */
-export function UpdateBanner({ check, onDismiss, onOpenSettings, onOpenReleaseNotes, onMessage, onSnooze, onEnableQuitInstall, autoInstallOnQuit = true, forced = false }: {
+/** 启动时检测到新版本后的轻提示：进度、暂停/继续、重启升级都在横幅里完成，细节进设置页。
+ *  ref 与 inert 给外层的浮层编排用（入场 / 退场动画挂在根上，退场期间不可点）。 */
+export function UpdateBanner({ ref, inert = false, check, onDismiss, onOpenSettings, onOpenReleaseNotes, onMessage, onSnooze, onEnableQuitInstall, autoInstallOnQuit = true, forced = false }: {
+  ref?: Ref<HTMLDivElement>
+  inert?: boolean
   check: UpdateCheck
   onDismiss: () => void
   onOpenSettings: () => void
@@ -277,7 +280,7 @@ export function UpdateBanner({ check, onDismiss, onOpenSettings, onOpenReleaseNo
 
   if (installing) {
     return (
-      <div className="update-banner" role="status">
+      <div className="update-banner" role="status" ref={ref} inert={inert}>
         <div className="update-banner-head">
           <span className="update-banner-badge"><RefreshCw size={14} aria-hidden /></span>
           <div className="update-banner-copy">
@@ -290,7 +293,7 @@ export function UpdateBanner({ check, onDismiss, onOpenSettings, onOpenReleaseNo
   }
 
   return (
-    <div className="update-banner" role="status">
+    <div className="update-banner" role="status" ref={ref} inert={inert}>
       <div className="update-banner-head">
         <span className="update-banner-badge"><RefreshCw size={14} aria-hidden /></span>
         <div className="update-banner-copy">
