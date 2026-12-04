@@ -175,10 +175,51 @@ export interface ChatResult { text: string; completed: boolean; cancelled: boole
 
 export type BackendChoice = 'auto' | 'embedded' | 'ollama' | 'edge0'
 
+/** 工作显示档位：detailed 每条都展开 / normal 只展开最新一条 / compact 默认全不展开。 */
+export type WorkDisplayMode = 'detailed' | 'normal' | 'compact'
+
 export interface AppSettings {
-  theme: 'system' | 'light' | 'dark'
-  material: 'solid' | 'mica' | 'acrylic'
+  theme: 'system' | 'light' | 'dark' | 'scheduled'
+  /** 定时主题的浅色开始时间（HH:mm）；只在 theme=scheduled 时生效。 */
+  themeLightAt: string
+  /** 定时主题的深色开始时间（HH:mm）；与浅色开始相同则按浅色处理。 */
+  themeDarkAt: string
+  /** 界面色板：只换画布、导航与卡片的中性底，不动强调色与语义色。 */
+  tint: 'neutral' | 'sand' | 'mist' | 'celadon' | 'plum' | 'custom'
+  /** 自定义色板的种子色（#RRGGBB）；只在 tint=custom 时生效。 */
+  tintSeed: string
+  /** 自定义色板的浓度（0–100）；只在 tint=custom 时生效。 */
+  tintStrength: number
+  /** 窗口材质：云母 / 云母 Alt（标签页云母）/ 亚克力 / 经典模糊 / 纯色。 */
+  material: 'solid' | 'mica' | 'mica-alt' | 'acrylic' | 'blur'
+  /** 材质通透度：只影响透明材质，纯色固定不透明。 */
+  materialDepth: 'clear' | 'standard' | 'thick'
+  /** 圆角：只缩放四档圆角令牌，不改组件结构。 */
+  cornerRadius: 'sharp' | 'standard' | 'round'
+  /** 界面密度：只调主要容器的留白，不改字号。 */
+  density: 'compact' | 'standard' | 'comfortable'
+  /** 界面字号：只缩放界面文字；对话阅读区仍由 chatFontSize 管。 */
+  uiFontSize: 'small' | 'standard' | 'large'
+  /** 界面对比度：高对比只抬文字、描边与选中底，不换强调色。 */
+  contrast: 'standard' | 'high'
+  /** 代码块配色：只影响代码块与语法高亮，不改界面主题。 */
+  codeTheme: 'follow' | 'light' | 'dark'
+  /** 强化键盘焦点：只放大 :focus-visible 焦点环，不改布局。 */
+  focusBoost: boolean
+  /** 放大点击区域：抬高按钮、设置行与分段控件的最小高度。 */
+  largeTargets: boolean
+  /** 宽松阅读行距：只影响对话正文、公告与设置说明。 */
+  relaxedText: boolean
+  /** 屏幕阅读器播报：页面、设置分区与操作结果通过 aria-live 播报。 */
+  announceChanges: boolean
+  /** 是否显示「跳到主要内容」入口；默认关，开启后常驻在窗口顶部。 */
+  skipLink: boolean
+  /** 浅色主题下的强调色；深浅分套关闭时深色也用它。 */
   accent: string
+  /** 深色主题下的强调色；只在 accentSplit 打开时生效。 */
+  accentDark: string
+  /** 深浅色各用一套强调色；关闭时两套都用 accent。 */
+  accentSplit: boolean
   backend: BackendChoice
   autoCheckUpdate: boolean
   autoDownloadUpdate: boolean
@@ -215,6 +256,8 @@ export interface AppSettings {
   chatFont: string
   /** 长行自动换行；关闭后超长代码与日志横向滚动。 */
   chatWrapLong: boolean
+  /** 任务模式下步骤与思考的显示档位；缺省按普通处理。 */
+  chatWorkDisplay?: WorkDisplayMode
   /** 默认 Agent 形态；last 表示沿用上次选择。 */
   defaultAgentMode: 'last' | 'office' | 'code'
   /** 诊断日志总开关；默认关闭，打开后应用日志与对话日志才落盘。 */
@@ -311,6 +354,13 @@ export interface UpdateDownload {
   version: string
   signed?: boolean
   checksumError?: string
+  /**
+   * installer：完整安装包；delta：增量计划。
+   * 两种状态都可能是 ready，但只有 installer 能走整包安装预检。
+   */
+  kind?: 'installer' | 'delta' | ''
+  /** 增量 ready 时已经写好的 apply-plan 路径；点升级直接用它，不再重新准备。 */
+  planPath?: string
   /** connect 正在连源 / transfer 正在收字节 / verify 正在校验，空表示没在下载。 */
   stage?: 'connect' | 'transfer' | 'verify' | ''
   sourceHost?: string

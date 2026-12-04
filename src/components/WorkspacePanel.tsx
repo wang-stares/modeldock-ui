@@ -108,11 +108,17 @@ export function WorkspacePanel({ active, toast, tasks, goal }: {
     return () => { stopped = true; window.clearInterval(timer) }
   }, [active, tab, path, file?.relativePath])
 
-  // 任务页打开时每 2 秒对一次登记表：子任务是从内核的另一条执行里跑的，面板只能看登记，不能自己算
+  // 任务页打开时每 2 秒对一次登记表：子任务是从内核的另一条执行里跑的，面板只能看登记，不能自己算。
+  // 内容没变就保留原数组，避免每 2 秒把整块任务面板重渲染一次。
   useEffect(() => {
     if (!active || tab !== 'tasks') return
     let stopped = false
-    const pull = () => { void agentApi.subtasks().then(value => { if (!stopped) setLive(value) }).catch(() => { /* 拿不到就只展示 SSE 给过的 */ }) }
+    const pull = () => {
+      void agentApi.subtasks().then(value => {
+        if (stopped) return
+        setLive(prev => JSON.stringify(prev) === JSON.stringify(value) ? prev : value)
+      }).catch(() => { /* 拿不到就只展示 SSE 给过的 */ })
+    }
     pull()
     const timer = window.setInterval(pull, 2000)
     return () => { stopped = true; window.clearInterval(timer) }

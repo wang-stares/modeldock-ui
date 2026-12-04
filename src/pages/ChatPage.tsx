@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUp, Bot, Boxes, CircleStop, Cpu, Download, FolderTree, ImagePlus, Lock, Loader2, MessageSquarePlus, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Play, Power, Search, Sparkles, Target, Trash2, Upload, Wrench, X } from 'lucide-react'
 import { surface, surfaceReset, useSurfaces } from '../motion/surface'
 import { agentApi, api, streamAgent, streamChat } from '../api'
 import { WorkspacePanel } from '../components/WorkspacePanel'
 import { MarkdownBody } from '../components/MarkdownBody'
-import type { AgentProfileId, AgentConfirm, GoalSnapshot, AgentEvent, AgentMemoryInfo, AgentWindowInfo, AgentTodoItem, AgentToolItem, ChatModels, ChatResult, ChatImagePayload, StoredSession, StoredTurn } from '../types'
+import { ThinkingRow, WorkTimeline } from '../components/WorkTimeline'
+import type { AgentProfileId, AgentConfirm, GoalSnapshot, AgentEvent, AgentMemoryInfo, AgentWindowInfo, AgentTodoItem, AgentToolItem, ChatModels, ChatResult, ChatImagePayload, StoredSession, StoredTurn, WorkDisplayMode } from '../types'
 
 interface UiMessage { role: 'user' | 'assistant'; content: string; thinking?: string; meta?: string; turnIndex?: number; images?: string[]; aborted?: boolean }
 
@@ -91,26 +92,10 @@ function downloadJson(filename: string, data: unknown) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-const statusText: Record<AgentToolItem['status'], string> = {
-  confirm: '等你确认',
-  run: '执行中',
-  ok: '已完成',
-  fail: '失败',
-  denied: '已拒绝',
-}
-
-const statusColor: Record<AgentToolItem['status'], string> = {
-  confirm: 'var(--warn)',
-  run: 'var(--accent)',
-  ok: 'var(--accent)',
-  fail: 'var(--danger)',
-  denied: 'var(--text-3)',
-}
-
 const todoMark: Record<AgentTodoItem['status'], string> = { pending: '○', in_progress: '◐', completed: '●' }
 
-const memoryRowStyle: CSSProperties = { display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12.5 }
-const memoryScopeStyle: CSSProperties = { flex: 'none', fontSize: 11, color: 'var(--text-3)', paddingTop: 1 }
+const memoryRowStyle: CSSProperties = { display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 'calc(12.5px * var(--ui-font-scale, 1))' }
+const memoryScopeStyle: CSSProperties = { flex: 'none', fontSize: 'calc(11px * var(--ui-font-scale, 1))', color: 'var(--text-3)', paddingTop: 1 }
 
 function memoryTime(iso: string) {
   const date = new Date(iso)
@@ -118,13 +103,18 @@ function memoryTime(iso: string) {
   return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
-export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, onOpenLibrary, onOpenModels }: {
+// 对话页是全应用最重的一页：下载轮询、toast、更新检查都会引起 App 重渲染。
+// 这里用 memo 把它隔开——只要 agent 与四项偏好没变，父级重渲染不再带着整页消息一起重算。
+export const ChatPage = memo(function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, announce, workDisplay = 'normal', onOpenLibrary, onOpenModels }: {
   toast: (message: string) => void
   // 当前 agent 形态由标题栏左上角决定（4.0.0 阶段 0）；本页只消费它，不再自带开关。
   agent: AgentProfileId
   sendKey: 'enter' | 'ctrl-enter'
   chatFontSize: 'small' | 'standard' | 'large'
   chatWrapLong: boolean
+  announce: boolean
+  /** 工作显示档位：详细 / 普通 / 缩略；不传按普通处理。 */
+  workDisplay?: WorkDisplayMode
   onOpenLibrary: () => void
   onOpenModels: () => void
 }) {
@@ -170,6 +160,10 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
     try { return localStorage.getItem('tianshu.agentPlanOnly') === '1' } catch { return false }
   })
   const [timeline, setTimeline] = useState<AgentToolItem[]>([])
+  // 本轮思考文本：工作显示里作为第一条步骤，run 帧与发送时清空。
+  const [runThinking, setRunThinking] = useState('')
+  // 这一轮的过程块插在第几条消息之前：用户消息的下一条，也就是本轮回答的位置。
+  const [processAt, setProcessAt] = useState(-1)
   const [todo, setTodo] = useState<AgentTodoItem[]>([])
   const [confirm, setConfirm] = useState<AgentConfirm | null>(null)
   const [runId, setRunId] = useState('')
@@ -222,7 +216,32 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
   const stopRequestedRef = useRef(false)
   // 停止时已经把半句留在界面里；done 再来时不能再追加一遍。
   const stoppedWithTextRef = useRef(false)
-  const bottomRef = useRef<HTMLDivElement | null>(null)
+  const messageListRef = useRef<HTMLDivElement | null>(null)
+  // 只有用户没往上翻时才贴底；往上读历史时不再被拽回来。
+  const stickToBottom = useRef(true)
+  // 流式文本先写 ref，再按 32ms 合并进 state：一个 token 一次 setState 会让整页每帧重渲染。
+  const streamBuf = useRef('')
+  const streamTimer = useRef<number | null>(null)
+  const scrollFrame = useRef<number | null>(null)
+  // 本轮从点发送开始计时：过程块顶部的「用时」算上模型思考，不只算工具本身。
+  const runStartRef = useRef(0)
+
+  /** 30 次/秒把增量刷进界面；同一帧里来多个 token 只算一次渲染。 */
+  function pushStreamText(next: string) {
+    streamBuf.current = next
+    if (streamTimer.current !== null) return
+    streamTimer.current = window.setTimeout(() => {
+      streamTimer.current = null
+      setStreamText(streamBuf.current)
+    }, 32)
+  }
+
+  /** 结束、切换会话、撤销都走这里：定时器与缓冲一起清，避免下一轮把上一轮的半句补回来。 */
+  function clearStreamText() {
+    if (streamTimer.current !== null) { window.clearTimeout(streamTimer.current); streamTimer.current = null }
+    streamBuf.current = ''
+    setStreamText('')
+  }
 
   const active = sessions.find(s => s.id === activeId) || null
   // 搜索在本地过滤：会话已经整份在内存里，再起一个后端索引只会多一层不一致。
@@ -300,7 +319,20 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
     return () => { alive = false }
   }, [])
 
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [messages, streamText, timeline])
+  // 流式跟底：不再对每个 token 调一次 smooth scroll——那会不停重启动画，长回答时持续掉帧。
+  // 直接按帧贴住 scrollTop；用户往上翻看历史时 stickToBottom 变 false，不会被拽回来。
+  useEffect(() => {
+    if (!stickToBottom.current) return
+    // 一帧最多写一次 scrollTop：文本按 30 次/秒刷新，滚动也只跟一帧一次，
+    // 不再像旧实现那样每个 token 重启一段 smooth scroll。
+    if (scrollFrame.current !== null) return
+    scrollFrame.current = requestAnimationFrame(() => {
+      scrollFrame.current = null
+      const el = messageListRef.current
+      if (!el || !stickToBottom.current) return
+      el.scrollTop = el.scrollHeight
+    })
+  }, [messages, streamText, timeline])
 
   // 记忆卡片：打开任务模式时读一次，每次执行结束再读一次，让用户看到代理到底记了什么。
   useEffect(() => { if (agentMode) void loadMemory() }, [agentMode])
@@ -391,6 +423,7 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
       setActiveId(pick)
       void loadGoal(pick)
       const found = list.sessions.find(s => s.id === pick)
+      stickToBottom.current = true
       setMessages(found ? toUi(found.turns) : [])
       // 会话的第一条发出去之后才绑上模型，所以发完还要刷一次运行态；不刷状态条会停在「未启动」。
       try { setLoaded((await api.chatModels()).loaded ?? []) } catch { /* 刷不到就维持上一次读数，不拦发送 */ }
@@ -404,10 +437,12 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
       setActiveId(session.id)
       setApprovedPlan('')
       void loadGoal(session.id)
+      stickToBottom.current = true
       setMessages([])
       setResult(null)
       setError('')
       setTimeline([])
+      setProcessAt(-1)
       setTodo([])
     } catch (e) { toast(e instanceof Error ? e.message : '新建会话失败') }
   }
@@ -420,11 +455,13 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
     // 换会话就是把「这一份模型」与「刚批准的计划」都换一份：上一个会话的选择不能带过来。
     setChosenModel('')
     setApprovedPlan('')
+    stickToBottom.current = true
     setMessages(toUi(session.turns))
     setResult(null)
     setError('')
-    setStreamText('')
+    clearStreamText()
     setTimeline([])
+    setProcessAt(-1)
     setTodo([])
     setStopNote('')
   }
@@ -524,9 +561,10 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
       if (res.unrestorable.length > 0) parts.push(`${res.unrestorable.length} 个无法恢复：${res.unrestorable.slice(0, 2).join('；')}`)
       toast(parts.join('，'))
       setTimeline([])
+      setProcessAt(-1)
       setTodo([])
       setResult(null)
-      setStreamText('')
+      clearStreamText()
       setStopNote('')
       await refreshSessions(activeId)
     } catch (e) { toast(e instanceof Error ? e.message : '撤销失败') }
@@ -578,6 +616,7 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
         setGoalSuspended(event.goalSuspended === true)
         setRunModel(event.boundModel || event.model || '')
         setRunId(event.runId)
+        setRunThinking('')
         setTimeline([])
         setTodo([])
         setSubtasks([])
@@ -585,7 +624,10 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
         setWindowInfo(event.window ?? null)
         break
       case 'text':
-        setStreamText(prev => prev + event.text)
+        pushStreamText(streamBuf.current + event.text)
+        break
+      case 'thinking':
+        setRunThinking(prev => prev + event.text)
         break
       case 'tool':
         upsertTool({
@@ -621,7 +663,7 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
             aborted: event.stop === 'cancelled' || stopRequestedRef.current,
           }])
         }
-        setStreamText('')
+        clearStreamText()
         setTodo(event.todo || [])
         if (event.stop !== 'finished' && event.stop !== 'completed') {
           const note = event.error || `这次执行停在「${stopLabel(event.stop)}」`
@@ -691,18 +733,23 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
     }
     setInput('')
     setImages([])
+    runStartRef.current = Date.now()
     setSending(true)
     setError('')
-    setStreamText('')
+    clearStreamText()
     stopRequestedRef.current = false
     stoppedWithTextRef.current = false
     setResult(null)
     setStopNote('')
     setTimeline([])
+    setRunThinking('')
     setTodo([])
     setSubtasks([])
     if (!followPlan) setApprovedPlan('')
+    stickToBottom.current = true
     setMessages(prev => [...prev, { role: 'user', content, images: outgoing.map(image => image.url) }])
+    // 过程块挂在本轮回答的位置：回答还没来时它跟在这一条用户消息后面。
+    setProcessAt(messages.length + 1)
     const controller = new AbortController()
     abortRef.current = controller
     const imagePayload: ChatImagePayload[] = outgoing.map(image => ({ mimeType: image.mime, dataBase64: image.base64 }))
@@ -717,7 +764,7 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
         await streamChat({ sessionId, model: effectiveModel, content, images: imagePayload.length ? imagePayload : undefined }, chunk => {
           if (chunk.type === 'delta' && chunk.text) {
             assembled += chunk.text
-            setStreamText(assembled)
+            pushStreamText(assembled)
           } else if (chunk.type === 'done' && chunk.result) {
             const final = chunk.result
             const finalText = final.text || assembled
@@ -730,7 +777,7 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
                 aborted: final.cancelled === true || stopRequestedRef.current,
               }])
             }
-            setStreamText('')
+            clearStreamText()
             if (final.error) setError(final.error)
           } else if (chunk.type === 'error') {
             setError(chunk.text || '生成失败')
@@ -763,11 +810,12 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
   function stop() {
     if (stopRequestedRef.current) return
     stopRequestedRef.current = true
-    const partial = streamText
+    // 缓冲里可能有还没刷进 state 的最后一小段，停止时以它为准，不能丢字。
+    const partial = streamBuf.current || streamText
     if (partial.trim()) {
       stoppedWithTextRef.current = true
       setMessages(prev => [...prev, { role: 'assistant', content: partial, aborted: true }])
-      setStreamText('')
+      clearStreamText()
     }
     if (!partial.trim()) setStopNote('已停止生成。')
     if (agentMode && runId) { void agentApi.cancel(runId).catch(() => undefined) }
@@ -784,6 +832,8 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
   const sendingRef = useRef(false)
   sendingRef.current = sending
   useEffect(() => () => {
+    if (streamTimer.current !== null) window.clearTimeout(streamTimer.current)
+    if (scrollFrame.current !== null) cancelAnimationFrame(scrollFrame.current)
     if (sendingRef.current) stopRef.current()
   }, [])
 
@@ -908,6 +958,59 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
       : '"sessions chat right"',
   } as React.CSSProperties
 
+  function renderMessage(message: UiMessage, index: number) {
+    return (
+      <div key={index} className={`message ${message.role}`}>
+        {message.role === 'assistant' ? (
+          <div className="msg-body assistant"><span className="msg-avatar">星</span><MarkdownBody content={message.content} /></div>
+        ) : (
+          <div className="bubble-user">
+            {message.images && message.images.length > 0 && (
+              <div className="bubble-images">
+                {message.images.map((url, imageIndex) => (
+                  <img key={imageIndex} src={url} alt={`附图 ${imageIndex + 1}`} />
+                ))}
+              </div>
+            )}
+            {message.content}
+          </div>
+        )}
+        {message.aborted && (
+          <div className="msg-aborted" role="note">
+            <CircleStop />已停止 · 这条回答不完整，不会带入后续对话
+          </div>
+        )}
+        {message.thinking && <ThinkingRow text={message.thinking} mode={workDisplay} />}
+        <div className={`msg-meta ${message.role}`}>{message.role === 'assistant' ? '天枢' : (
+          <>
+            {typeof message.turnIndex === 'number' && (
+              <button
+                className="msg-undo"
+                disabled={sending || undoing !== null}
+                title="退回这条消息之前（含文件改动）"
+                onClick={() => void undoTurn(message.turnIndex as number)}
+              >↶ 退回这轮</button>
+            )}
+            <span>{timeLabel(new Date().toISOString())}</span>
+          </>
+        )}</div>
+      </div>
+    )
+  }
+
+  /** 过程块展开/收起会改上方高度：贴底时补一帧，阅读位置不被推走。 */
+  function pinBottom() {
+    if (!stickToBottom.current) return
+    const el = messageListRef.current
+    if (!el) return
+    requestAnimationFrame(() => { el.scrollTop = el.scrollHeight })
+  }
+
+  // agent 一轮里还没有工具时也先占一行「准备中」：模型思考的那几秒不至于空白。
+  const timelineBlock = timeline.length > 0 || runThinking || (agentMode && sending)
+    ? <WorkTimeline items={timeline} live={sending} startedAt={runStartRef.current} onHeightChange={pinBottom} mode={workDisplay} thinking={runThinking} />
+    : null
+
   return (
     <div className={`chat-layout chat-font-${chatFontSize} ${chatWrapLong ? '' : 'chat-long-lines'}`} style={layoutStyle}>
       <aside className={`chat-col sessions-panel chat-panel ${sessionsCollapsed ? 'collapsed' : ''}`}>
@@ -991,7 +1094,11 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
           {sending && <button className="btn" onClick={stop}><CircleStop />停止</button>}
         </div>
 
-        <div className="messages">
+        <div className="messages" ref={messageListRef} onScroll={event => {
+          const el = event.currentTarget
+          // 离底 64px 以内都算「跟着看」；用户主动往上翻后就不再贴底，回到底部自动恢复。
+          stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64
+        }}>
           {messages.length === 0 && !streamText && timeline.length === 0 ? (
             <div className="empty-chat">
               <div className="empty-chat-inner">
@@ -1017,68 +1124,12 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
             </div>
           ) : (
             <>
-              {messages.map((message, index) => (
-                <div key={index} className={`message ${message.role}`}>
-                  {message.role === 'assistant' ? (
-                    <div className="msg-body assistant"><span className="msg-avatar">星</span><MarkdownBody content={message.content} /></div>
-                  ) : (
-                    <div className="bubble-user">
-                      {message.images && message.images.length > 0 && (
-                        <div className="bubble-images">
-                          {message.images.map((url, imageIndex) => (
-                            <img key={imageIndex} src={url} alt={`附图 ${imageIndex + 1}`} />
-                          ))}
-                        </div>
-                      )}
-                      {message.content}
-                    </div>
-                  )}
-                  {message.aborted && (
-                    <div className="msg-aborted" role="note">
-                      <CircleStop />已停止 · 这条回答不完整，不会带入后续对话
-                    </div>
-                  )}
-                  {message.thinking && <div className="thinking">{message.thinking}</div>}
-                  <div className={`msg-meta ${message.role}`}>{message.role === 'assistant' ? '天枢' : (
-                    <>
-                      {typeof message.turnIndex === 'number' && (
-                        <button
-                          className="msg-undo"
-                          disabled={sending || undoing !== null}
-                          title="退回这条消息之前（含文件改动）"
-                          onClick={() => void undoTurn(message.turnIndex as number)}
-                        >↶ 退回这轮</button>
-                      )}
-                      <span>{timeLabel(new Date().toISOString())}</span>
-                    </>
-                  )}</div>
-                </div>
+              {Array.from({ length: Math.max(messages.length + 1, processAt + 1) }, (_, index) => (
+                <Fragment key={index}>
+                  {index === processAt && timelineBlock}
+                  {index < messages.length && renderMessage(messages[index], index)}
+                </Fragment>
               ))}
-
-              {timeline.length > 0 && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, margin: '4px 0 8px' }}>
-                  {timeline.map(item => (
-                    <details key={item.id} style={{
-                      border: '1px solid var(--line, rgba(0,0,0,.08))', borderRadius: 10,
-                      padding: '7px 10px', background: 'var(--surface-soft)',
-                    }}>
-                      <summary style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', listStyle: 'none' }}>
-                        <span style={{ width: 6, height: 6, borderRadius: 99, background: statusColor[item.status], flex: 'none' }} />
-                        <span style={{ fontWeight: 600, fontSize: 13 }}>{item.name}</span>
-                        <span style={{ fontSize: 12, color: 'var(--text-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>{item.target}</span>
-                        {typeof item.ms === 'number' && item.ms > 0 && <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{item.ms} ms</span>}
-                        <span style={{ fontSize: 11, color: statusColor[item.status] }}>{statusText[item.status]}</span>
-                      </summary>
-                      {item.detail && (
-                        <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12, margin: '6px 0 0', color: 'var(--text-2)' }}>{item.detail}</pre>
-                      )}
-                      {typeof item.round === 'number' && (
-                        <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 4 }}>第 {item.round} 轮</div>
-                      )}
-                    </details>
-                  ))}
-                </div>
-              )}
 
               {streamText && (
                 <div className="message assistant">
@@ -1106,11 +1157,10 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
 
           {stopNote && <div className="empty-state" style={{ padding: '9px 12px', color: 'var(--text-2)', background: 'var(--surface-soft)', textAlign: 'left' }}>{stopNote}</div>}
           {error && <div className="empty-state" style={{ padding: '11px 14px', color: 'var(--danger)', background: 'var(--danger-soft)', textAlign: 'left' }}>{error}</div>}
-          <div ref={bottomRef} />
         </div>
 
-        <div className="status-strip" role="status" aria-label="本次执行的状态">
-          <button type="button" className={`strip-chip ${agentMode ? 'accent' : ''}`} onClick={() => { if (!sending) { setAgentMode(v => !v); setTimeline([]); setTodo([]) } }} title={agentMode ? '关闭任务模式：这一句只是聊天' : '打开任务模式：由当前形态的 agent 分步执行'}>
+        <div className="status-strip" role={announce ? 'status' : undefined} aria-live={announce ? 'polite' : 'off'} aria-label="本次执行的状态">
+          <button type="button" className={`strip-chip ${agentMode ? 'accent' : ''}`} onClick={() => { if (!sending) { setAgentMode(v => !v); setTimeline([]); setProcessAt(-1); setTodo([]) } }} title={agentMode ? '关闭任务模式：这一句只是聊天' : '打开任务模式：由当前形态的 agent 分步执行'}>
             <Wrench />{agentMode ? '任务' : '纯对话'}
           </button>
           <span className="strip-chip" title={profile === 'office' ? '办公 agent：只读写工作区文件，不执行任何命令' : '编程 agent：读写文件并按白名单执行命令'}>
@@ -1283,9 +1333,9 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
           <div className="inspector-title">当前会话 <span className="chip accent">实时</span></div>
           <div className="metric-grid">
             <div className="metric"><div className="metric-label">消息</div><div className="metric-value">{metrics.events}</div></div>
-            <div className="metric"><div className="metric-label">上下文</div><div className="metric-value" style={{ fontSize: 13 }}>{metrics.context}</div></div>
-            <div className="metric"><div className="metric-label">工具调用</div><div className="metric-value" style={{ fontSize: 14 }}>{metrics.tools}</div></div>
-            <div className="metric"><div className="metric-label">待办</div><div className="metric-value" style={{ fontSize: 14 }}>{metrics.todo}</div></div>
+            <div className="metric"><div className="metric-label">上下文</div><div className="metric-value" style={{ fontSize: 'calc(13px * var(--ui-font-scale, 1))' }}>{metrics.context}</div></div>
+            <div className="metric"><div className="metric-label">工具调用</div><div className="metric-value" style={{ fontSize: 'calc(14px * var(--ui-font-scale, 1))' }}>{metrics.tools}</div></div>
+            <div className="metric"><div className="metric-label">待办</div><div className="metric-value" style={{ fontSize: 'calc(14px * var(--ui-font-scale, 1))' }}>{metrics.todo}</div></div>
           </div>
           <div className="divider" />
           <div className="route-line">{models?.backend || '正在探测本机后端…'}</div>
@@ -1299,7 +1349,7 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
             : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {todo.map(item => (
-                  <div key={item.index} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12.5 }}>
+                  <div key={item.index} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 'calc(12.5px * var(--ui-font-scale, 1))' }}>
                     <span style={{ color: item.status === 'completed' ? 'var(--accent)' : 'var(--text-3)', flex: 'none' }}>{todoMark[item.status]}</span>
                     <span style={{ color: item.status === 'completed' ? 'var(--text-3)' : 'var(--text)', textDecoration: item.status === 'completed' ? 'line-through' : 'none' }}>{item.content}</span>
                   </div>
@@ -1344,10 +1394,10 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
                   : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                       {memory!.sessions.slice(0, 6).map(item => (
-                        <details key={item.key} style={{ borderRadius: 8, background: 'var(--surface-soft)', padding: '6px 8px' }}>
-                          <summary style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', listStyle: 'none', fontSize: 12.5 }}>
+                        <details key={item.key} style={{ borderRadius: 'calc(8px * var(--radius-scale, 1))', background: 'var(--surface-soft)', padding: '6px 8px' }}>
+                          <summary style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', listStyle: 'none', fontSize: 'calc(12.5px * var(--ui-font-scale, 1))' }}>
                             <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.task}>{item.task || '（没有记下任务）'}</span>
-                            <span style={{ fontSize: 11, color: 'var(--text-3)', flex: 'none' }}>{memoryTime(item.updatedAt)}</span>
+                            <span style={{ fontSize: 'calc(11px * var(--ui-font-scale, 1))', color: 'var(--text-3)', flex: 'none' }}>{memoryTime(item.updatedAt)}</span>
                             <button
                               type="button"
                               className="btn ghost icon sm"
@@ -1356,7 +1406,7 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
                               onClick={event => { event.preventDefault(); void forgetSessionMemory(item.key) }}
                             ><X /></button>
                           </summary>
-                          <div style={{ marginTop: 6, fontSize: 12, color: 'var(--text-2)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <div style={{ marginTop: 6, fontSize: 'calc(12px * var(--ui-font-scale, 1))', color: 'var(--text-2)', display: 'flex', flexDirection: 'column', gap: 4 }}>
                             <span>改动 {item.changed.length} 处{item.changed.length ? '：' + item.changed.map(line => line.split('@')[0]).join('、') : ''}</span>
                             <span>命令 {item.commands.length} 条{item.commands.length ? '：' + item.commands.join('；') : ''}</span>
                             {item.deadEnds.length > 0 && <span>没走通：{item.deadEnds.join('；')}</span>}
@@ -1403,7 +1453,7 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
                 style={{ minHeight: 56 }}
                 aria-label="验收标准"
               />
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5, color: 'var(--text-2)' }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 'calc(12.5px * var(--ui-font-scale, 1))', color: 'var(--text-2)' }}>
                 <label style={{ display: 'flex', gap: 4, alignItems: 'center' }}>轮次
                   <input type="number" min={1} max={50} value={goalTurns} onChange={e => setGoalTurns(Number(e.target.value) || 10)} style={{ width: 56 }} />
                 </label>
@@ -1420,7 +1470,7 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
 
           {goal && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ fontSize: 13, lineHeight: 1.6, overflowWrap: 'anywhere' }}>{goal.objective}</div>
+              <div style={{ fontSize: 'calc(13px * var(--ui-font-scale, 1))', lineHeight: 1.6, overflowWrap: 'anywhere' }}>{goal.objective}</div>
               {goal.acceptance.length > 0 && (
                 <div className="route-detail">
                   验收 {goal.acceptance.length} 条：{goal.acceptance.join('；')}
@@ -1431,9 +1481,9 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
               )}
               <div className="metric-grid">
                 <div className="metric"><div className="metric-label">轮次</div><div className="metric-value">{goal.turns.used}{goal.turns.limit ? `/${goal.turns.limit}` : ''}</div></div>
-                <div className="metric"><div className="metric-label">墙钟</div><div className="metric-value" style={{ fontSize: 15 }}>{goal.minutesUsed}{goal.wallClock.limit ? `/${goal.wallClock.limit} 分` : ' 分'}</div></div>
-                <div className="metric"><div className="metric-label">token</div><div className="metric-value" style={{ fontSize: 15 }}>{goal.tokens.used}{goal.tokens.limit ? `/${goal.tokens.limit}` : ''}</div></div>
-                <div className="metric"><div className="metric-label">没进展</div><div className="metric-value" style={{ fontSize: 15 }}>{goal.noProgressRounds} 轮</div></div>
+                <div className="metric"><div className="metric-label">墙钟</div><div className="metric-value" style={{ fontSize: 'calc(15px * var(--ui-font-scale, 1))' }}>{goal.minutesUsed}{goal.wallClock.limit ? `/${goal.wallClock.limit} 分` : ' 分'}</div></div>
+                <div className="metric"><div className="metric-label">token</div><div className="metric-value" style={{ fontSize: 'calc(15px * var(--ui-font-scale, 1))' }}>{goal.tokens.used}{goal.tokens.limit ? `/${goal.tokens.limit}` : ''}</div></div>
+                <div className="metric"><div className="metric-label">没进展</div><div className="metric-value" style={{ fontSize: 'calc(15px * var(--ui-font-scale, 1))' }}>{goal.noProgressRounds} 轮</div></div>
               </div>
               {goal.state === 'blocked' && (
                 <div className="route-detail" style={{ color: 'var(--warn)', lineHeight: 1.6 }}>
@@ -1464,7 +1514,7 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
                       onChange={e => setEvidence(prev => { const next = [...prev]; next[index] = e.target.value; return next })}
                       placeholder={`证据：${item}`}
                       aria-label={`验收证据 ${index + 1}`}
-                      style={{ fontSize: 12.5 }}
+                      style={{ fontSize: 'calc(12.5px * var(--ui-font-scale, 1))' }}
                     />
                   ))}
                 </div>
@@ -1500,7 +1550,7 @@ export function ChatPage({ toast, agent, sendKey, chatFontSize, chatWrapLong, on
       <ConfirmDialog request={confirm} onDecide={decide} />
     </div>
   )
-}
+})
 
 /** Agent 的确认卡：遮罩与卡片各走一条与换页同步的曲线；退场播完才卸载，期间不可点、沿用最后一次的内容。 */
 function ConfirmDialog({ request, onDecide }: {
@@ -1523,11 +1573,11 @@ function ConfirmDialog({ request, onDecide }: {
       <div
         ref={setRef(1)}
         style={{
-          width: 'min(560px, 92vw)', background: 'var(--surface-raised)', borderRadius: 14,
+          width: 'min(560px, 92vw)', background: 'var(--surface-raised)', borderRadius: 'calc(14px * var(--radius-scale, 1))',
           padding: '18px 20px', boxShadow: '0 18px 48px rgba(0,0,0,.22)',
         }}>
-        <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 8 }}>{current.title}</div>
-        <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12.5, margin: '0 0 14px', color: 'var(--text-2)', maxHeight: '38vh', overflow: 'auto' }}>{current.detail}</pre>
+        <div style={{ fontWeight: 600, fontSize: 'calc(15px * var(--ui-font-scale, 1))', marginBottom: 8 }}>{current.title}</div>
+        <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 'calc(12.5px * var(--ui-font-scale, 1))', margin: '0 0 14px', color: 'var(--text-2)', maxHeight: '38vh', overflow: 'auto' }}>{current.detail}</pre>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
           <button className="btn ghost sm" onClick={() => { void onDecide(false, 'once') }}>拒绝</button>
           {current.kind !== 'execute' && (

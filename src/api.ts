@@ -183,7 +183,8 @@ export const api = {
     request<{ ok: boolean }>('/api/update/step-back', { method: 'POST', body: JSON.stringify({ version }) }),
   updateDownload: () => request<UpdateDownload>('/api/update/download'),
   updateDiagnostics: () => request<{ channel: string; logPath: string; text: string }>('/api/update/diagnostics'),
-  startUpdateDownload: () => request<UpdateDownload>('/api/update/download', { method: 'POST' }),
+  startUpdateDownload: (forceFull = false) =>
+    request<UpdateDownload>(`/api/update/download${forceFull ? '?full=true' : ''}`, { method: 'POST' }),
   updateResult: () => request<UpdateOutcome | null>('/api/update/result'),
   prepareUpdateDelta: () => request<DeltaPrepareResult>('/api/update/delta/prepare', { method: 'POST' }),
   applyUpdateDelta: (planPath: string, version: string) =>

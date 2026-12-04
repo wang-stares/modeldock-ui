@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from 'react'
 import {
-  AlertCircle, ArrowLeft, Bell, Check, ChevronDown, ChevronRight, Compass, Copy, Download,
+  AlertCircle, ArrowLeft, ArrowRight, Bell, Check, ChevronDown, ChevronRight, Clock, Compass, Copy, Download,
   ExternalLink, FileText, FolderOpen, Gauge, Keyboard, Layers, Megaphone,
-  Monitor, Moon, Palette, RefreshCw, RotateCcw, Search, SlidersHorizontal,
-  Sun, Trash2, Waves, X,
+  Monitor, Moon, Palette, RefreshCw, RotateCcw, Search, SlidersHorizontal, Sparkles,
+  Sun, Trash2, Upload, Waves, X,
 } from 'lucide-react'
 import { api, agentApi, getRuntimeVersion } from '../api'
 import { releaseHistory, releaseHistoryStable, type ReleaseHistoryItem, type ReleaseNoteSection } from '../data/releaseHistory'
@@ -15,24 +15,25 @@ import type {
 import { formatBytes, formatReleaseDate, noteLines, useUpdateDownload } from '../components/UpdatePanel'
 import { BrandMark } from '../components/BrandMark'
 import { FontLibrary } from '../components/FontLibrary'
-import { ThemeIcon, StartupIcon, ChatIcon, FontIcon, ModelIcon, StorageIcon, AgentIcon, UpdateIcon, LogIcon, AboutIcon } from '../components/SettingsIcons'
+import { AppearancePreview } from '../components/AppearancePreview'
+import { ThemeIcon, StartupIcon, ChatIcon, FontIcon, ModelIcon, StorageIcon, AgentIcon, UpdateIcon, LogIcon, AboutIcon, AccessibilityIcon } from '../components/SettingsIcons'
+import { defaultTintStrength, tintPresets, tintSolids, tintSwatchGroups } from '../theme/tint'
+import { accentPresets, onAccent } from '../theme/accent'
+import { appearancePresets, defaultAppearance, exportAppearance, parseAppearance } from '../theme/presets'
 
-const accents = [
-  { name: 'Miuix 蓝', value: '#3482ff' },
-  { name: '深蓝', value: '#277af7' },
-  { name: '湖青', value: '#0a9e8c' },
-  { name: '莓红', value: '#d64570' },
-  { name: '石墨', value: '#5b6472' },
-]
-
-type SettingsGroupId = 'appearance' | 'startup' | 'inference' | 'storage' | 'agent' | 'chat' | 'fonts' | 'update' | 'diagnostics' | 'about'
+type SettingsGroupId = 'appearance' | 'accessibility' | 'startup' | 'inference' | 'storage' | 'agent' | 'chat' | 'fonts' | 'update' | 'diagnostics' | 'about'
 type SettingsSection = SettingsGroupId | 'about' | 'updates'
 
 const sectionMeta: Record<SettingsSection, { eyebrow: string; title: string; description: string }> = {
   appearance: {
     eyebrow: 'Appearance & theme',
     title: '外观与主题',
-    description: '主题、窗口材质与强调色。切换外观立即生效，不再和窗口行为挤在同一张卡里。',
+    description: '顶部实时预览会跟着一起变。主题预设与导入导出、主题与定时切换、界面色板（预设或自定义种子色）、窗口材质与通透度、圆角、界面密度与字号、深浅分套强调色、对比度、代码块配色和页面动画；切换立即生效。',
+  },
+  accessibility: {
+    eyebrow: 'Accessibility',
+    title: '无障碍',
+    description: '为不同视力、动作与阅读习惯准备的辅助选项。高对比和减少动态效果与「外观与主题」共用同一个开关，两处改哪边都会同步；其余选项默认关闭，打开后立即生效。',
   },
   startup: {
     eyebrow: 'Startup & window',
@@ -91,7 +92,11 @@ function themeLabel(value: AppSettings['theme']) {
 }
 
 function materialLabel(value: AppSettings['material']) {
-  return value === 'acrylic' ? '亚克力' : value === 'mica' ? '云母' : '纯色'
+  if (value === 'acrylic') return '亚克力'
+  if (value === 'mica') return '云母'
+  if (value === 'mica-alt') return '云母 Alt'
+  if (value === 'blur') return '模糊'
+  return '纯色'
 }
 
 function backendLabel(value: AppSettings['backend']) {
@@ -117,9 +122,10 @@ function releaseNameLabel(name: string, version: string, publishedAt: string) {
   return `${label}${publishedAt && !hasDateCode ? ` · ${formatReleaseDate(publishedAt)} 发布` : ''}`
 }
 
-function Toggle({ checked, label, onChange, disabled = false }: {
+function Toggle({ checked, label, describedBy, onChange, disabled = false }: {
   checked: boolean
   label: string
+  describedBy?: string
   onChange: (next: boolean) => void
   disabled?: boolean
 }) {
@@ -129,6 +135,7 @@ function Toggle({ checked, label, onChange, disabled = false }: {
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      aria-describedby={describedBy}
       className={`source-switch ${checked ? 'on' : ''}`}
       disabled={disabled}
       onClick={() => onChange(!checked)}
@@ -138,7 +145,11 @@ function Toggle({ checked, label, onChange, disabled = false }: {
   )
 }
 
-function SectionHeader({ section, onBack }: { section: SettingsSection; onBack: () => void }) {
+function SectionHeader({ section, onBack, headingRef }: {
+  section: SettingsSection
+  onBack: () => void
+  headingRef: RefObject<HTMLHeadingElement | null>
+}) {
   const meta = sectionMeta[section]
   return (
     <>
@@ -148,8 +159,8 @@ function SectionHeader({ section, onBack }: { section: SettingsSection; onBack: 
       <div className="page-head settings-detail-head">
         <div className="page-head-copy">
           <div className="eyebrow">{meta.eyebrow}</div>
-          <h1 className="page-title">{meta.title}</h1>
-          <p className="page-sub">{meta.description}</p>
+          <h1 className="page-title" ref={headingRef} tabIndex={-1} aria-describedby="settings-section-desc">{meta.title}</h1>
+          <p className="page-sub" id="settings-section-desc">{meta.description}</p>
         </div>
       </div>
     </>
@@ -244,52 +255,537 @@ function AutostartSettings() {
 }
 
 function AppearanceSettings({ settings, onChange }: { settings: AppSettings; onChange: (patch: Partial<AppSettings>) => void }) {
+  const [hexDraft, setHexDraft] = useState(settings.tintSeed)
+  const [accentDraft, setAccentDraft] = useState(settings.accent)
+  const [accentDarkDraft, setAccentDarkDraft] = useState(settings.accentDark)
+  const [transferNote, setTransferNote] = useState('')
+  const [transferError, setTransferError] = useState('')
+  const importInput = useRef<HTMLInputElement | null>(null)
+  useEffect(() => { setHexDraft(settings.tintSeed) }, [settings.tintSeed])
+  useEffect(() => { setAccentDraft(settings.accent) }, [settings.accent])
+  useEffect(() => { setAccentDarkDraft(settings.accentDark) }, [settings.accentDark])
+
+  const activePreset = tintPresets.find(item => item.value === settings.tint)
+  const lightPreview = tintSolids('light', settings.tint, settings.tintSeed, settings.tintStrength)
+  const darkPreview = tintSolids('dark', settings.tint, settings.tintSeed, settings.tintStrength)
+
+  /** 点「自定义」时从当前预设的种子与浓度起步，避免一下子跳成默认蓝。 */
+  function chooseCustom() {
+    if (settings.tint === 'custom') return
+    onChange({
+      tint: 'custom',
+      tintSeed: activePreset?.seed ?? settings.tintSeed,
+      // 中性预设浓度是 0；直接沿用会让自定义色板看起来「点了没反应」。
+      tintStrength: activePreset?.strength || defaultTintStrength,
+    })
+  }
+
+  function chooseSwatch(hex: string) {
+    setHexDraft(hex)
+    onChange({ tint: 'custom', tintSeed: hex })
+  }
+
+  function editSeed(next: string) {
+    setHexDraft(next)
+    if (/^#[0-9a-fA-F]{6}$/.test(next)) onChange({ tint: 'custom', tintSeed: next.toUpperCase() })
+  }
+
+  function editAccent(next: string) {
+    setAccentDraft(next)
+    if (/^#[0-9a-fA-F]{6}$/.test(next)) onChange({ accent: next.toUpperCase() })
+  }
+
+  function editAccentDark(next: string) {
+    setAccentDarkDraft(next)
+    if (/^#[0-9a-fA-F]{6}$/.test(next)) onChange({ accentDark: next.toUpperCase() })
+  }
+
+  /** 导出只写外观字段；用 Blob + 临时链接触发下载，不经过内核。 */
+  function exportTheme() {
+    const blob = new Blob([exportAppearance(settings)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `tianshu-appearance-${new Date().toISOString().slice(0, 10)}.json`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+    setTransferError('')
+    setTransferNote('已导出当前外观；文件里只有外观字段，不含下载、推理与 Agent 设置。')
+  }
+
+  /** 导入先整份校验，任何一项认不出就拒绝，不做部分套用。 */
+  async function importTheme(file: File) {
+    let text: string
+    try {
+      text = await file.text()
+    } catch {
+      setTransferNote('')
+      setTransferError('导入失败：读不到文件内容')
+      return
+    }
+    const result = parseAppearance(text)
+    if (!result.ok) {
+      setTransferNote('')
+      setTransferError(`导入失败：${result.error}`)
+      return
+    }
+    onChange(result.patch)
+    setTransferError('')
+    setTransferNote(`已导入外观（${file.name}），界面已按文件更新。`)
+  }
+
   return (
     <>
       <section className="settings-card settings-detail-card">
+        <AppearancePreview settings={settings} />
+
+        <div className="setting-row">
+          <div className="setting-copy">
+            <div className="setting-name">主题预设</div>
+            <div className="setting-desc">一键套用一整套外观；也能把当前外观导出成 JSON 备份，或导入别人分享的文件。导出只含外观字段，不含下载、推理与 Agent 设置。</div>
+          </div>
+          <div className="theme-presets">
+            <div className="theme-preset-list" role="group" aria-label="主题预设">
+              {appearancePresets.map(preset => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className="btn ghost sm"
+                  title={preset.description}
+                  onClick={() => {
+                    setTransferError('')
+                    setTransferNote(`已套用预设「${preset.name}」：${preset.description}`)
+                    onChange(preset.patch)
+                  }}
+                >
+                  <Sparkles size={12} /> {preset.name}
+                </button>
+              ))}
+            </div>
+            <div className="theme-preset-actions">
+              <button type="button" className="btn ghost sm" onClick={exportTheme}><Download size={12} /> 导出</button>
+              <button type="button" className="btn ghost sm" onClick={() => importInput.current?.click()}><Upload size={12} /> 导入</button>
+              <button
+                type="button"
+                className="btn ghost sm"
+                onClick={() => {
+                  setTransferError('')
+                  setTransferNote('已恢复默认外观；其余设置不受影响。')
+                  onChange(defaultAppearance)
+                }}
+              >
+                <RotateCcw size={12} /> 恢复默认
+              </button>
+              <input
+                ref={importInput}
+                type="file"
+                accept="application/json,.json"
+                className="sr-only"
+                aria-label="导入外观文件"
+                onChange={event => {
+                  const file = event.target.files?.[0]
+                  event.target.value = ''
+                  if (file) void importTheme(file)
+                }}
+              />
+            </div>
+          </div>
+        </div>
+        {transferNote && <div className="settings-callout">{transferNote}</div>}
+        {transferError && <div className="settings-callout settings-callout-error">{transferError}</div>}
+
         <div className="setting-row">
           <div className="setting-copy">
             <div className="setting-name">主题</div>
-            <div className="setting-desc">跟随系统，或固定浅色 / 深色；切换后立即生效。</div>
+            <div className="setting-desc">跟随系统，固定浅色 / 深色，或按本地时间自动切换；切换后立即生效。</div>
           </div>
           <div className="segmented" role="group" aria-label="主题">
             <button type="button" className={settings.theme === 'system' ? 'active' : ''} onClick={() => onChange({ theme: 'system' })}><Monitor size={12} /> 跟随系统</button>
             <button type="button" className={settings.theme === 'light' ? 'active' : ''} onClick={() => onChange({ theme: 'light' })}><Sun size={12} /> 浅色</button>
             <button type="button" className={settings.theme === 'dark' ? 'active' : ''} onClick={() => onChange({ theme: 'dark' })}><Moon size={12} /> 深色</button>
+            <button type="button" className={settings.theme === 'scheduled' ? 'active' : ''} onClick={() => onChange({ theme: 'scheduled' })}><Clock size={12} /> 定时</button>
           </div>
         </div>
+
+        {settings.theme === 'scheduled' && (
+          <div className="setting-row">
+            <div className="setting-copy">
+              <div className="setting-name">浅色与深色时段</div>
+              <div className="setting-desc">从浅色开始时间起用浅色，到深色开始时间转深色；跨午夜自动按次日结算，两个时间相同按浅色。</div>
+            </div>
+            <div className="settings-time-group">
+              <label className="settings-time">
+                <span>浅色开始</span>
+                <input
+                  type="time"
+                  value={settings.themeLightAt}
+                  aria-label="浅色开始时间"
+                  onChange={event => onChange({ themeLightAt: event.target.value })}
+                />
+              </label>
+              <ArrowRight size={14} className="settings-time-arrow" />
+              <label className="settings-time">
+                <span>深色开始</span>
+                <input
+                  type="time"
+                  value={settings.themeDarkAt}
+                  aria-label="深色开始时间"
+                  onChange={event => onChange({ themeDarkAt: event.target.value })}
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
+        <div className="setting-row">
+          <div className="setting-copy">
+            <div className="setting-name">界面色板</div>
+            <div className="setting-desc">预设一键起步，也能用自己的种子色和浓度调出独一无二的底色；圆点左浅右深。</div>
+          </div>
+          <div className="segmented tint-segmented" role="group" aria-label="界面色板">
+            {tintPresets.map(preset => {
+              const light = tintSolids('light', preset.value, preset.seed, preset.strength)
+              const dark = tintSolids('dark', preset.value, preset.seed, preset.strength)
+              return (
+                <button
+                  key={preset.value}
+                  type="button"
+                  className={settings.tint === preset.value ? 'active' : ''}
+                  onClick={() => onChange({ tint: preset.value })}
+                >
+                  <i
+                    className="tint-dot"
+                    style={{ background: `linear-gradient(135deg, ${light.canvas} 0 50%, ${dark.canvas} 50% 100%)` }}
+                  />
+                  {preset.name}
+                </button>
+              )
+            })}
+            <button
+              type="button"
+              className={settings.tint === 'custom' ? 'active' : ''}
+              onClick={chooseCustom}
+            >
+              <i
+                className="tint-dot tint-dot-custom"
+                style={{ background: `linear-gradient(135deg, ${lightPreview.canvas} 0 50%, ${darkPreview.canvas} 50% 100%)` }}
+              />
+              自定义
+            </button>
+          </div>
+        </div>
+
+        {settings.tint === 'custom' && (
+          <div className="setting-row tint-custom-row">
+            <div className="setting-copy">
+              <div className="setting-name">自定义色板</div>
+              <div className="setting-desc">点色块直接选，或用 HEX 精确输入；明度只在主题基准上小幅变化，浓度越高，底色越明显。</div>
+            </div>
+            <div className="tint-custom">
+              <div className="tint-palette" role="group" aria-label="常用色板">
+                {tintSwatchGroups.map(group => (
+                  <div className="tint-swatch-group" key={group.name}>
+                    <span className="tint-group-name">{group.name}</span>
+                    <div className="tint-swatches">
+                      {group.colors.map(color => {
+                        const selected = settings.tintSeed.toUpperCase() === color.hex
+                        return (
+                          <button
+                            key={color.hex}
+                            type="button"
+                            className={selected ? 'tint-swatch active' : 'tint-swatch'}
+                            style={{ background: color.hex }}
+                            title={`${color.name} ${color.hex}`}
+                            aria-label={`${color.name} ${color.hex}`}
+                            aria-pressed={selected}
+                            onClick={() => chooseSwatch(color.hex)}
+                          >
+                            {selected && <Check size={12} strokeWidth={3} style={{ color: onAccent(color.hex) }} />}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="tint-controls">
+                <label className="tint-hex-label">
+                  <span>HEX</span>
+                  <input
+                    className="settings-hex"
+                    value={hexDraft}
+                    aria-label="色板种子色 HEX"
+                    spellCheck={false}
+                    onChange={event => editSeed(event.target.value)}
+                    onBlur={() => setHexDraft(settings.tintSeed)}
+                  />
+                </label>
+                <label className="tint-slider">
+                  <span>浓度</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={settings.tintStrength}
+                    onChange={event => onChange({ tint: 'custom', tintStrength: Number(event.target.value) })}
+                  />
+                  <b>{settings.tintStrength}</b>
+                </label>
+                <div className="tint-preview" aria-hidden>
+                  <i className="tint-chip" style={{ background: lightPreview.canvas }}><b className="tint-chip-on-light">浅</b></i>
+                  <i className="tint-chip" style={{ background: darkPreview.canvas }}><b className="tint-chip-on-dark">深</b></i>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="setting-row">
           <div className="setting-copy">
             <div className="setting-name">窗口材质</div>
-            <div className="setting-desc">云母采用 Windows 11 原生色调，不显示壁纸纹理；亚克力会模糊壁纸并透出背景，为新安装默认；纯色模式不透视壁纸。</div>
+            <div className="setting-desc">云母采用 Windows 11 原生色调，不显示壁纸纹理；云母 Alt 是标签页云母，底色更浅；亚克力会模糊壁纸并透出背景，为新安装默认；模糊是经典 Aero 毛玻璃；纯色模式不透视壁纸。系统不支持时自动回退到亚克力。</div>
           </div>
           <div className="segmented" role="group" aria-label="窗口材质">
             <button type="button" className={settings.material === 'mica' ? 'active' : ''} onClick={() => onChange({ material: 'mica' })}><Waves size={12} /> 云母</button>
+            <button type="button" className={settings.material === 'mica-alt' ? 'active' : ''} onClick={() => onChange({ material: 'mica-alt' })}><Layers size={12} /> 云母 Alt</button>
             <button type="button" className={settings.material === 'acrylic' ? 'active' : ''} onClick={() => onChange({ material: 'acrylic' })}><Layers size={12} /> 亚克力</button>
+            <button type="button" className={settings.material === 'blur' ? 'active' : ''} onClick={() => onChange({ material: 'blur' })}><Waves size={12} /> 模糊</button>
             <button type="button" className={settings.material === 'solid' ? 'active' : ''} onClick={() => onChange({ material: 'solid' })}><Palette size={12} /> 纯色</button>
+          </div>
+        </div>
+
+        <div className={`setting-row ${settings.material === 'solid' ? 'is-disabled' : ''}`}>
+          <div className="setting-copy">
+            <div className="setting-name">材质通透度</div>
+            <div className="setting-desc">只影响云母、云母 Alt、亚克力与模糊：通透让壁纸更明显，厚实把底色压实；纯色模式固定不透明。</div>
+          </div>
+          <div className="segmented" role="group" aria-label="材质通透度">
+            <button
+              type="button"
+              disabled={settings.material === 'solid'}
+              className={settings.materialDepth === 'clear' ? 'active' : ''}
+              onClick={() => onChange({ materialDepth: 'clear' })}
+            >
+              通透
+            </button>
+            <button
+              type="button"
+              disabled={settings.material === 'solid'}
+              className={settings.materialDepth === 'standard' ? 'active' : ''}
+              onClick={() => onChange({ materialDepth: 'standard' })}
+            >
+              标准
+            </button>
+            <button
+              type="button"
+              disabled={settings.material === 'solid'}
+              className={settings.materialDepth === 'thick' ? 'active' : ''}
+              onClick={() => onChange({ materialDepth: 'thick' })}
+            >
+              厚实
+            </button>
           </div>
         </div>
 
         <div className="setting-row">
           <div className="setting-copy">
-            <div className="setting-name">强调色</div>
-            <div className="setting-desc">默认 Miuix 蓝；仅替换强调色令牌，不引入第二套配色。</div>
+            <div className="setting-name">圆角</div>
+            <div className="setting-desc">直角更利落，标准是默认观感，圆润更柔和；只缩放四档圆角，胶囊、圆形色块与进度条不变。</div>
+          </div>
+          <div className="segmented" role="group" aria-label="圆角">
+            <button type="button" className={settings.cornerRadius === 'sharp' ? 'active' : ''} onClick={() => onChange({ cornerRadius: 'sharp' })}>直角</button>
+            <button type="button" className={settings.cornerRadius === 'standard' ? 'active' : ''} onClick={() => onChange({ cornerRadius: 'standard' })}>标准</button>
+            <button type="button" className={settings.cornerRadius === 'round' ? 'active' : ''} onClick={() => onChange({ cornerRadius: 'round' })}>圆润</button>
+          </div>
+        </div>
+
+        <div className="setting-row">
+          <div className="setting-copy">
+            <div className="setting-name">界面密度</div>
+            <div className="setting-desc">只调页面、导航、卡片与设置行的留白，不改字号与颜色；「无障碍 → 放大点击区域」仍然优先。</div>
+          </div>
+          <div className="segmented" role="group" aria-label="界面密度">
+            <button type="button" className={settings.density === 'compact' ? 'active' : ''} onClick={() => onChange({ density: 'compact' })}>紧凑</button>
+            <button type="button" className={settings.density === 'standard' ? 'active' : ''} onClick={() => onChange({ density: 'standard' })}>标准</button>
+            <button type="button" className={settings.density === 'comfortable' ? 'active' : ''} onClick={() => onChange({ density: 'comfortable' })}>宽松</button>
+          </div>
+        </div>
+
+        <div className="setting-row">
+          <div className="setting-copy">
+            <div className="setting-name">界面字号</div>
+            <div className="setting-desc">缩放导航、设置、列表与卡片上的文字；对话阅读区仍由「对话与输入 → 阅读字号」单独控制。</div>
+          </div>
+          <div className="segmented" role="group" aria-label="界面字号">
+            <button type="button" className={settings.uiFontSize === 'small' ? 'active' : ''} onClick={() => onChange({ uiFontSize: 'small' })}>小</button>
+            <button type="button" className={settings.uiFontSize === 'standard' ? 'active' : ''} onClick={() => onChange({ uiFontSize: 'standard' })}>标准</button>
+            <button type="button" className={settings.uiFontSize === 'large' ? 'active' : ''} onClick={() => onChange({ uiFontSize: 'large' })}>大</button>
+          </div>
+        </div>
+
+        <div className="setting-row">
+          <div className="setting-copy">
+            <div className="setting-name">深浅色分套强调色</div>
+            <div className="setting-desc">打开后浅色与深色各用一套强调色，切换主题时按钮、选中态与进度条跟着换色；关闭时两套都用下面这一套。</div>
+          </div>
+          <Toggle checked={settings.accentSplit} label="深浅色分套强调色" onChange={next => onChange({ accentSplit: next })} />
+        </div>
+
+        <div className="setting-row">
+          <div className="setting-copy">
+            <div className="setting-name">{settings.accentSplit ? '浅色强调色' : '强调色'}</div>
+            <div className="setting-desc">默认 Miuix 蓝；八档预设或任意 HEX，强调色上的文字会自动选黑或白。</div>
           </div>
           <div className="swatches" role="group" aria-label="强调色">
-            {accents.map(accent => (
-              <button
-                key={accent.value}
-                type="button"
-                title={accent.name}
-                aria-label={accent.name}
-                className={`swatch ${settings.accent === accent.value ? 'active' : ''}`}
-                style={{ background: accent.value }}
-                onClick={() => onChange({ accent: accent.value })}
-              >
-                {settings.accent === accent.value && <Check size={12} color="white" />}
-              </button>
-            ))}
+            {accentPresets.map(accent => {
+              const active = settings.accent.toUpperCase() === accent.value.toUpperCase()
+              return (
+                <button
+                  key={accent.value}
+                  type="button"
+                  title={accent.name}
+                  aria-label={accent.name}
+                  className={`swatch ${active ? 'active' : ''}`}
+                  style={{ background: accent.value }}
+                  onClick={() => onChange({ accent: accent.value })}
+                >
+                  {active && <Check size={12} color={onAccent(accent.value)} />}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        <div className="setting-row accent-custom-row">
+          <div className="setting-copy">
+            <div className="setting-name">自定义强调色</div>
+            <div className="setting-desc">任意 #RRGGBB；浅色强调色会自动换深色文字，不会出现白字看不清。</div>
+          </div>
+          <div className="accent-custom">
+            <input
+              className="settings-hex"
+              value={accentDraft}
+              aria-label="强调色 HEX"
+              spellCheck={false}
+              onChange={event => editAccent(event.target.value)}
+              onBlur={() => setAccentDraft(settings.accent)}
+            />
+            <span
+              className="accent-sample"
+              style={{ background: settings.accent, color: onAccent(settings.accent) }}
+              aria-hidden
+            >
+              Aa
+            </span>
+          </div>
+        </div>
+
+        {settings.accentSplit && (
+          <>
+            <div className="setting-row">
+              <div className="setting-copy">
+                <div className="setting-name">深色强调色</div>
+                <div className="setting-desc">只在深色主题下生效；同样八档预设或任意 HEX，文字自动选黑或白。</div>
+              </div>
+              <div className="swatches" role="group" aria-label="深色强调色">
+                {accentPresets.map(accent => {
+                  const active = settings.accentDark.toUpperCase() === accent.value.toUpperCase()
+                  return (
+                    <button
+                      key={accent.value}
+                      type="button"
+                      title={accent.name}
+                      aria-label={accent.name}
+                      className={`swatch ${active ? 'active' : ''}`}
+                      style={{ background: accent.value }}
+                      onClick={() => onChange({ accentDark: accent.value })}
+                    >
+                      {active && <Check size={12} color={onAccent(accent.value)} />}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div className="setting-row accent-custom-row">
+              <div className="setting-copy">
+                <div className="setting-name">自定义深色强调色</div>
+                <div className="setting-desc">任意 #RRGGBB；深色主题下按钮、选中态与进度条都用它。</div>
+              </div>
+              <div className="accent-custom">
+                <input
+                  className="settings-hex"
+                  value={accentDarkDraft}
+                  aria-label="深色强调色 HEX"
+                  spellCheck={false}
+                  onChange={event => editAccentDark(event.target.value)}
+                  onBlur={() => setAccentDarkDraft(settings.accentDark)}
+                />
+                <span
+                  className="accent-sample"
+                  style={{ background: settings.accentDark, color: onAccent(settings.accentDark) }}
+                  aria-hidden
+                >
+                  Aa
+                </span>
+              </div>
+            </div>
+          </>
+        )}
+
+        <div className="setting-row">
+          <div className="setting-copy">
+            <div className="setting-name">对比度</div>
+            <div className="setting-desc">高对比抬高次级文字、描边与选中底，适合强光或低对比度屏幕；强调色和语义色不变。</div>
+          </div>
+          <div className="segmented" role="group" aria-label="对比度">
+            <button
+              type="button"
+              className={settings.contrast === 'standard' ? 'active' : ''}
+              onClick={() => onChange({ contrast: 'standard' })}
+            >
+              标准
+            </button>
+            <button
+              type="button"
+              className={settings.contrast === 'high' ? 'active' : ''}
+              onClick={() => onChange({ contrast: 'high' })}
+            >
+              高对比
+            </button>
+          </div>
+        </div>
+
+        <div className="setting-row">
+          <div className="setting-copy">
+            <div className="setting-name">代码块配色</div>
+            <div className="setting-desc">跟随主题，或固定浅色/深色；只影响对话里的代码块与语法高亮，不改界面主题。</div>
+          </div>
+          <div className="segmented" role="group" aria-label="代码块配色">
+            <button
+              type="button"
+              className={settings.codeTheme === 'follow' ? 'active' : ''}
+              onClick={() => onChange({ codeTheme: 'follow' })}
+            >
+              跟随主题
+            </button>
+            <button
+              type="button"
+              className={settings.codeTheme === 'light' ? 'active' : ''}
+              onClick={() => onChange({ codeTheme: 'light' })}
+            >
+              浅色
+            </button>
+            <button
+              type="button"
+              className={settings.codeTheme === 'dark' ? 'active' : ''}
+              onClick={() => onChange({ codeTheme: 'dark' })}
+            >
+              深色
+            </button>
           </div>
         </div>
 
@@ -313,6 +809,111 @@ function AppearanceSettings({ settings, onChange }: { settings: AppSettings; onC
         </div>
       </section>
     </>
+  )
+}
+
+/* ── 无障碍 ─────────────────────────────────────────────────────────── */
+
+function AccessibilitySettings({ settings, onChange }: { settings: AppSettings; onChange: (patch: Partial<AppSettings>) => void }) {
+  const activeCount = [
+    settings.contrast === 'high',
+    !settings.motion,
+    settings.focusBoost,
+    settings.largeTargets,
+    settings.relaxedText,
+    settings.announceChanges,
+    settings.skipLink,
+  ].filter(Boolean).length
+  const atDefaults = activeCount === 0
+  return (
+    <section className="settings-card settings-detail-card">
+      <div className="settings-detail-lead">
+        <span className="chip">辅助</span>
+        <span>{atDefaults ? '当前全部默认，界面保持现有观感；只有你主动打开的选项才会改变界面。' : `当前 ${activeCount} 项已生效，改哪一项都会立即反馈到界面。`}</span>
+      </div>
+
+      <div className="setting-row">
+        <div className="setting-copy">
+          <div className="setting-name">高对比模式</div>
+          <div className="setting-desc" id="a11y-contrast-desc">抬高次级文字、描边与选中底，不换强调色。与「外观与主题 → 对比度」是同一个开关，两处同步。</div>
+        </div>
+        <div className="segmented" role="group" aria-label="高对比模式" aria-describedby="a11y-contrast-desc">
+          <button type="button" aria-pressed={settings.contrast === 'standard'} aria-describedby="a11y-contrast-desc" className={settings.contrast === 'standard' ? 'active' : ''} onClick={() => onChange({ contrast: 'standard' })}>
+            标准
+          </button>
+          <button type="button" aria-pressed={settings.contrast === 'high'} aria-describedby="a11y-contrast-desc" className={settings.contrast === 'high' ? 'active' : ''} onClick={() => onChange({ contrast: 'high' })}>
+            高对比
+          </button>
+        </div>
+      </div>
+
+      <div className="setting-row">
+        <div className="setting-copy">
+          <div className="setting-name">减少动态效果</div>
+          <div className="setting-desc" id="a11y-motion-desc">关闭换页、浮层、进度与步骤动画，直接切换。与「外观与主题 → 页面动画」是同一个开关，两处同步；不跟随系统设置，避免云桌面误报。</div>
+        </div>
+        <Toggle checked={!settings.motion} label="减少动态效果" describedBy="a11y-motion-desc" onChange={next => onChange({ motion: !next })} />
+      </div>
+
+      <div className="setting-row">
+        <div className="setting-copy">
+          <div className="setting-name">放大点击区域</div>
+          <div className="setting-desc" id="a11y-targets-desc">把按钮、设置行与分段控件抬到至少 40–44px，方便触控和手部不便时点按；色板小圆点不受影响。</div>
+        </div>
+        <Toggle checked={settings.largeTargets} label="放大点击区域" describedBy="a11y-targets-desc" onChange={next => onChange({ largeTargets: next })} />
+      </div>
+
+      <div className="setting-row">
+        <div className="setting-copy">
+          <div className="setting-name">跳到主要内容</div>
+          <div className="setting-desc" id="a11y-skip-desc">在窗口顶部常驻一个跳转入口，点击或回车把焦点直接移到主内容区，跳过标题栏与侧栏；默认关闭，开启后才会显示。</div>
+        </div>
+        <Toggle checked={settings.skipLink} label="跳到主要内容" describedBy="a11y-skip-desc" onChange={next => onChange({ skipLink: next })} />
+      </div>
+
+      <div className="setting-row">
+        <div className="setting-copy">
+          <div className="setting-name">强化键盘焦点</div>
+          <div className="setting-desc" id="a11y-focus-desc">用 Tab 导航时，当前焦点改成 3px 强调色外环；透明材质和深色下也能看清。鼠标点击不显示外环。</div>
+        </div>
+        <Toggle checked={settings.focusBoost} label="强化键盘焦点" describedBy="a11y-focus-desc" onChange={next => onChange({ focusBoost: next })} />
+      </div>
+
+      <div className="setting-row">
+        <div className="setting-copy">
+          <div className="setting-name">宽松阅读行距</div>
+          <div className="setting-desc" id="a11y-text-desc">只放宽对话正文、公告与设置说明的行距，不改卡片、导航和列表密度。</div>
+        </div>
+        <Toggle checked={settings.relaxedText} label="宽松阅读行距" describedBy="a11y-text-desc" onChange={next => onChange({ relaxedText: next })} />
+      </div>
+
+      <div className="setting-row">
+        <div className="setting-copy">
+          <div className="setting-name">屏幕阅读器播报</div>
+          <div className="setting-desc" id="a11y-announce-desc">页面切换、设置分区、下载完成与更新结果通过 aria-live 播报；不改变视觉，也不会重复朗读同一条。</div>
+        </div>
+        <Toggle checked={settings.announceChanges} label="屏幕阅读器播报" describedBy="a11y-announce-desc" onChange={next => onChange({ announceChanges: next })} />
+      </div>
+
+      <div className="settings-actions accessibility-actions">
+        <button
+          type="button"
+          className="btn ghost sm"
+          aria-disabled={atDefaults}
+          onClick={() => {
+            if (atDefaults) return
+            onChange({ contrast: 'standard', motion: true, focusBoost: false, largeTargets: false, relaxedText: false, announceChanges: false, skipLink: false })
+          }}
+        >
+          <RotateCcw size={13} aria-hidden />恢复本页默认
+        </button>
+        <span className="settings-hint">只重置这七项；高对比与页面动画也会一起回到默认。</span>
+      </div>
+
+      <div className="settings-callout">
+        这些选项立即生效，不需要重启。若使用屏幕阅读器，建议同时打开「高对比」与「强化键盘焦点」；只开播报也能正常使用。
+      </div>
+    </section>
   )
 }
 
@@ -409,6 +1010,19 @@ function ChatSettings({ settings, onChange }: { settings: AppSettings; onChange:
             <button type="button" className={settings.chatFontSize === 'small' ? 'active' : ''} onClick={() => onChange({ chatFontSize: 'small' })}>小</button>
             <button type="button" className={settings.chatFontSize === 'standard' ? 'active' : ''} onClick={() => onChange({ chatFontSize: 'standard' })}>标准</button>
             <button type="button" className={settings.chatFontSize === 'large' ? 'active' : ''} onClick={() => onChange({ chatFontSize: 'large' })}>大</button>
+          </div>
+        </div>
+        <div className="setting-row">
+          <div className="setting-copy">
+            <div className="setting-name">工作显示</div>
+            <div className="setting-desc">
+              任务模式下步骤与思考怎么显示：详细每一条都自动展开，普通只展开最新一条，缩略默认全部收起只留一行。手动点开或收起的条目不会被自动改回去。
+            </div>
+          </div>
+          <div className="segmented" role="group" aria-label="工作显示">
+            <button type="button" className={settings.chatWorkDisplay === 'detailed' ? 'active' : ''} onClick={() => onChange({ chatWorkDisplay: 'detailed' })}>详细</button>
+            <button type="button" className={settings.chatWorkDisplay === 'normal' ? 'active' : ''} onClick={() => onChange({ chatWorkDisplay: 'normal' })}>普通</button>
+            <button type="button" className={settings.chatWorkDisplay === 'compact' ? 'active' : ''} onClick={() => onChange({ chatWorkDisplay: 'compact' })}>缩略</button>
           </div>
         </div>
         <div className="setting-row">
@@ -1661,11 +2275,19 @@ function VersionUpdateSettings({ settings, onChange, onOpenReleaseNotes }: {
   const [skippedVersion, setSkippedVersion] = useState(() => {
     try { return localStorage.getItem('stardock.update.skipped') ?? '' } catch { return '' }
   })
-  const { download, busy, installing, blocked, portableBlocked, start, pause, install, reveal, percent } = useUpdateDownload((text) => showNotice(text, 'error'))
+  const { download, busy, installing, blocked, portableBlocked, installError, start, pause, install, reveal, percent } = useUpdateDownload((text) => showNotice(text, 'error'))
   const [confirming, setConfirming] = useState(false)
   const downloading = download?.state === 'downloading' || download?.state === 'verifying'
   const paused = download?.state === 'paused'
   const ready = download?.state === 'ready'
+  const deltaReady = ready && !!download && (
+    download.kind === 'delta' || (!download.kind && !!check?.asset && download.totalBytes > 0 && download.totalBytes < check.asset.size)
+  )
+  const installerReady = ready && !deltaReady
+  // 增量失败转去下完整包时，旧的“确认重启”不能再留着；否则它会悬在新一轮下载上。
+  useEffect(() => {
+    if (download?.state !== 'ready' || blocked || installError) setConfirming(false)
+  }, [download?.state, blocked, installError])
   const runtimeVersion = getRuntimeVersion()
   const shownVersion = runtimeVersion || APP_VERSION
   const versionMismatch = !!runtimeVersion && runtimeVersion !== APP_VERSION
@@ -1988,33 +2610,57 @@ function VersionUpdateSettings({ settings, onChange, onOpenReleaseNotes }: {
 
           <div className="update-asset">
             <div className="update-asset-copy">
-              <div className="update-asset-name">{check.asset?.name ?? '这个版本没有可下载的安装包'}</div>
+              <div className="update-asset-name">
+                {deltaReady && download ? download.fileName : check.asset?.name ?? '这个版本没有可下载的安装包'}
+              </div>
               <div className="update-asset-meta">
-                {check.asset ? formatBytes(check.asset.size) : '只有源码或没有资产'}
-                {ready && download?.verified ? ' · 已通过 SHA256 校验' : ''}
-                {ready && download && !download.verified ? ' · 未取得校验值' : ''}
+                {deltaReady && download
+                  ? `${formatBytes(download.totalBytes)} · 增量计划已还原`
+                  : check.asset ? formatBytes(check.asset.size) : '只有源码或没有资产'}
+                {installerReady && download?.verified ? ' · 已通过 SHA256 校验' : ''}
+                {installerReady && download && !download.verified ? ' · 未完成校验' : ''}
               </div>
             </div>
             <div className="update-asset-actions">
-              {ready && blocked ? (
+              {ready && (blocked || installError) ? (
                 <>
+                  {installError && !blocked && (
+                    <button type="button" className="btn primary sm" disabled={busy} onClick={() => setConfirming(true)}>
+                      <Check aria-hidden />重试安装
+                    </button>
+                  )}
                   {portableBlocked && (
                     <button type="button" className="btn primary sm" disabled={busy} onClick={() => void install(true)}>
                       <RefreshCw aria-hidden />重试增量升级
                     </button>
                   )}
-                  <button type="button" className={portableBlocked ? 'btn ghost sm' : 'btn primary sm'} onClick={() => void reveal()}>
-                    <FolderOpen aria-hidden />打开文件夹手动装
+                  {blocked && !portableBlocked && (
+                    <button type="button" className="btn primary sm" disabled={busy} onClick={() => void start(true)}>
+                      <Download aria-hidden />重新下载完整包
+                    </button>
+                  )}
+                  {installError && !blocked && deltaReady && (
+                    <button type="button" className="btn ghost sm" disabled={busy} onClick={() => void start(true)}>
+                      <Download aria-hidden />下载完整包
+                    </button>
+                  )}
+                  <button type="button" className="btn ghost sm" onClick={() => void reveal()}>
+                    <FolderOpen aria-hidden />打开文件夹
                   </button>
                 </>
               ) : ready ? (
                 <>
                   <button type="button" className="btn primary sm" disabled={busy} onClick={() => setConfirming(true)}>
-                    <Check aria-hidden />重启并升级
+                    <Check aria-hidden />{deltaReady ? '重启并按增量升级' : '重启并升级'}
                   </button>
                   <button type="button" className="btn ghost sm" onClick={() => void reveal()}>
                     <FolderOpen aria-hidden />打开文件夹
                   </button>
+                  {deltaReady && (
+                    <button type="button" className="btn ghost sm" disabled={busy} onClick={() => void start(true)}>
+                      <Download aria-hidden />下载完整包
+                    </button>
+                  )}
                 </>
               ) : paused ? (
                 <button type="button" className="btn primary sm" disabled={busy} onClick={() => void start()}>
@@ -2044,10 +2690,11 @@ function VersionUpdateSettings({ settings, onChange, onOpenReleaseNotes }: {
           </div>
 
           {blocked && <div className="update-inline-error">{blocked}</div>}
+          {ready && installError && !blocked && <div className="update-inline-error">{installError}</div>}
 
           {downloading && (
             <div className="update-progress">
-              <div className="update-progress-bar"><span style={{ width: `${percent}%` }} /></div>
+              <div className="update-progress-bar"><span style={{ transform: `translateX(${percent - 100}%)` }} /></div>
               <div className="update-progress-note">
                 {download?.state === 'verifying'
                   ? '正在校验 SHA256…'
@@ -2064,9 +2711,9 @@ function VersionUpdateSettings({ settings, onChange, onOpenReleaseNotes }: {
             <div className="update-inline-error">{download.error}</div>
           )}
 
-          {ready && download && !download.verified && (
+          {installerReady && download && !download.verified && (
             <div className="settings-callout">
-              没有完成 SHA256SUMS.txt 校验：{download.checksumError || '校验文件不可用'}。不会执行应用内升级；请在下载目录自行确认后再运行。
+              完整安装包没有完成 SHA256SUMS.txt 校验：{download.checksumError || '校验文件不可用'}。不会执行应用内升级；点“重新下载完整包”换一个源重试。
             </div>
           )}
 
@@ -2315,10 +2962,23 @@ function UpdateSettings({ channel }: { channel: 'stable' | 'beta' }) {
 type SearchEntry = { section: SettingsSection; group: string; title: string; keywords: string }
 
 const searchIndex: SearchEntry[] = [
+  { section: 'appearance', group: '外观与主题', title: '实时预览', keywords: '预览 外观 主题 色板 材质 通透度 强调色 对比度 代码块' },
   { section: 'appearance', group: '外观与主题', title: '主题与深浅色', keywords: '主题 浅色 深色 跟随系统 外观' },
+  { section: 'appearance', group: '外观与主题', title: '定时主题', keywords: '定时 主题 时间 自动切换 浅色开始 深色开始 跨午夜 日落' },
+  { section: 'appearance', group: '外观与主题', title: '界面色板', keywords: '色板 色卡 配色 底色 中性 暖砂 冷雾 青瓷 暮紫 自定义 种子色 浓度' },
   { section: 'appearance', group: '外观与主题', title: '窗口材质', keywords: '材质 亚克力 云母 纯色 透明 壁纸' },
-  { section: 'appearance', group: '外观与主题', title: '强调色', keywords: '强调色 颜色 配色 蓝' },
+  { section: 'appearance', group: '外观与主题', title: '材质通透度', keywords: '材质 通透 厚实 标准 透明度 壁纸 亚克力 云母' },
+  { section: 'appearance', group: '外观与主题', title: '强调色', keywords: '强调色 颜色 配色 蓝 自定义 HEX' },
+  { section: 'appearance', group: '外观与主题', title: '对比度', keywords: '对比度 高对比 文字 描边 无障碍 强光' },
+  { section: 'appearance', group: '外观与主题', title: '代码块配色', keywords: '代码块 代码 配色 语法高亮 浅色 深色 跟随主题' },
   { section: 'appearance', group: '外观与主题', title: '页面动画', keywords: '动画 过渡 换页 动效 开关 浮层 一镜到底' },
+  { section: 'accessibility', group: '无障碍', title: '高对比模式', keywords: '无障碍 高对比 对比度 视力 弱视 文字 描边 强光' },
+  { section: 'accessibility', group: '无障碍', title: '减少动态效果', keywords: '无障碍 动画 动效 减少动态 换页 过渡 晕动' },
+  { section: 'accessibility', group: '无障碍', title: '放大点击区域', keywords: '无障碍 点击 区域 触控 按钮 目标 手部 44px' },
+  { section: 'accessibility', group: '无障碍', title: '跳到主要内容', keywords: '无障碍 跳转 主要内容 跳过 导航 键盘 skip link' },
+  { section: 'accessibility', group: '无障碍', title: '强化键盘焦点', keywords: '无障碍 键盘 焦点 Tab 焦点环 外环 描边' },
+  { section: 'accessibility', group: '无障碍', title: '宽松阅读行距', keywords: '无障碍 行距 阅读 正文 公告 说明 宽松' },
+  { section: 'accessibility', group: '无障碍', title: '屏幕阅读器播报', keywords: '无障碍 屏幕阅读器 读屏 aria-live 播报 朗读' },
   { section: 'startup', group: '启动与窗口', title: '启动页动画', keywords: '启动页 动画 快速 完整 跳过' },
   { section: 'startup', group: '启动与窗口', title: '启动后打开', keywords: '启动 页面 模型库 对话 上次页面' },
   { section: 'startup', group: '启动与窗口', title: '关闭窗口时收进托盘', keywords: '托盘 关闭 退出 最小化 后台' },
@@ -2340,6 +3000,7 @@ const searchIndex: SearchEntry[] = [
   { section: 'chat', group: '对话与输入', title: '发送快捷键', keywords: '发送 Enter Ctrl 回车 快捷键 换行' },
   { section: 'chat', group: '对话与输入', title: '对话字号', keywords: '字号 字体 大小 阅读 对话' },
   { section: 'chat', group: '对话与输入', title: '长行自动换行', keywords: '换行 代码 日志 横向滚动 长行' },
+  { section: 'chat', group: '对话与输入', title: '工作显示', keywords: '工作显示 步骤 工具 调用 思考 详细 普通 缩略 展开 折叠 任务' },
   { section: 'chat', group: '对话与输入', title: '默认 Agent 形态', keywords: '默认 形态 办公 编程 agent' },
   { section: 'fonts', group: '字体库', title: '对话阅读字体', keywords: '字体 字体库 阅读 系统字体 MiSans 宋体 黑体' },
   { section: 'fonts', group: '字体库', title: '搜索与下载字体', keywords: '字体 搜索 下载 预览 多语言 简体中文 日文 韩文 阿拉伯文' },
@@ -2369,13 +3030,48 @@ export function SettingsPage({ settings, onChange, onReset, hardware, onReplayTo
   const [stageSeq, setStageSeq] = useState(0)
   const [sourceState, setSourceState] = useState<ModelSourcesState | null>(null)
   const [query, setQuery] = useState('')
+  const [sectionAnnouncement, setSectionAnnouncement] = useState('')
+  const detailHeadingRef = useRef<HTMLHeadingElement | null>(null)
+  const restoreFocusRef = useRef<SettingsSection | null>(null)
+  const announcedHomeRef = useRef(false)
   const goSection = (next: SettingsSection | null) => {
     if (next === section) return
+    if (next === null && section) restoreFocusRef.current = section
     setSection(next)
     setStageSeq(value => value + 1)
   }
+
+  // 进入详情把焦点落到标题，读屏会连同说明一起读；返回时把焦点还给刚才那一行。
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      if (section) {
+        detailHeadingRef.current?.focus({ preventScroll: true })
+        return
+      }
+      const target = restoreFocusRef.current
+      if (!target) return
+      restoreFocusRef.current = null
+      document.querySelector<HTMLButtonElement>(`[data-settings-group="${target}"]`)?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [section])
+
+  // 只有第一次进入设置首页时播报；详情由标题焦点接管，返回由原行焦点接管，避免连读两遍。
+  useEffect(() => {
+    if (!settings.announceChanges) {
+      setSectionAnnouncement('')
+      return
+    }
+    if (section) {
+      setSectionAnnouncement('')
+      announcedHomeRef.current = true
+      return
+    }
+    setSectionAnnouncement(announcedHomeRef.current ? '' : '设置首页')
+    announcedHomeRef.current = true
+  }, [section, settings.announceChanges])
   const searchRef = useRef<HTMLInputElement>(null)
-  const accentLabel = accents.find(accent => accent.value === settings.accent)?.name ?? '自定义强调色'
+  const accentLabel = accentPresets.find(accent => accent.value.toUpperCase() === settings.accent.toUpperCase())?.name ?? '自定义强调色'
   const cpuLabel = cleanCpuName(hardware?.cpuName)
   const inferenceSummary = hardware
     ? `${cpuLabel} · ${hardware.ramGb.toFixed(0)} GB · ${hardware.hasGpu ? hardware.gpuName : 'CPU 推理'}`
@@ -2421,8 +3117,14 @@ export function SettingsPage({ settings, onChange, onReset, hardware, onReplayTo
     {
       id: 'appearance',
       title: '外观与主题',
-      summary: '主题 · 窗口材质 · 强调色 · 页面动画',
+      summary: '主题与定时 · 色板（可自定义） · 材质与通透度 · 强调色 · 对比度 · 代码块 · 动画',
       icon: ThemeIcon,
+    },
+    {
+      id: 'accessibility',
+      title: '无障碍',
+      summary: '高对比 · 减少动态 · 点击区域 · 跳转入口 · 键盘焦点 · 阅读行距 · 屏幕阅读器',
+      icon: AccessibilityIcon,
     },
     {
       id: 'startup',
@@ -2451,7 +3153,7 @@ export function SettingsPage({ settings, onChange, onReset, hardware, onReplayTo
     {
       id: 'chat',
       title: '对话与输入',
-      summary: '发送快捷键 · 对话字号 · 长行自动换行',
+      summary: '发送快捷键 · 对话字号 · 工作显示 · 长行自动换行',
       icon: ChatIcon,
     },
     {
@@ -2483,6 +3185,18 @@ export function SettingsPage({ settings, onChange, onReset, hardware, onReplayTo
   const groupBadge = (id: SettingsSection): string => {
     switch (id) {
       case 'appearance': return themeLabel(settings.theme)
+      case 'accessibility': {
+        const adjusted = [
+          settings.contrast === 'high',
+          !settings.motion,
+          settings.focusBoost,
+          settings.largeTargets,
+          settings.relaxedText,
+          settings.announceChanges,
+          settings.skipLink,
+        ].filter(Boolean).length
+        return adjusted ? `${adjusted} 项已调整` : '默认'
+      }
       case 'startup': return settings.startupSplash === 'quick' ? '快速启动' : '完整启动页'
       case 'inference': return backendLabel(settings.backend)
       case 'storage': return `${settings.downloadConcurrency} 路下载`
@@ -2499,7 +3213,7 @@ export function SettingsPage({ settings, onChange, onReset, hardware, onReplayTo
   }
 
   const sectionGroups: Array<{ id: string; label: string; hint: string; ids: SettingsSection[] }> = [
-    { id: 'everyday', label: '日常', hint: '外观、启动、输入与字体', ids: ['appearance', 'startup', 'chat', 'fonts'] },
+    { id: 'everyday', label: '日常', hint: '外观、无障碍、启动、输入与字体', ids: ['appearance', 'accessibility', 'startup', 'chat', 'fonts'] },
     { id: 'model-data', label: '模型与数据', hint: '推理、存储与联网', ids: ['inference', 'storage', 'agent'] },
     { id: 'maintenance', label: '维护', hint: '更新、日志与关于', ids: ['update', 'diagnostics', 'about'] },
   ]
@@ -2515,9 +3229,10 @@ export function SettingsPage({ settings, onChange, onReset, hardware, onReplayTo
   const renderDetail = (current: SettingsSection) => (
     <div className="page settings-detail">
       <div className="settings-shell">
-        <SectionHeader section={current} onBack={() => goSection(null)} />
+        <SectionHeader section={current} onBack={() => goSection(null)} headingRef={detailHeadingRef} />
         <div className="settings-detail-body">
           {current === 'appearance' && <AppearanceSettings settings={settings} onChange={onChange} />}
+          {current === 'accessibility' && <AccessibilitySettings settings={settings} onChange={onChange} />}
           {current === 'startup' && <StartupSettings settings={settings} onChange={onChange} />}
           {current === 'inference' && (
             <InferenceSettings
@@ -2547,7 +3262,7 @@ export function SettingsPage({ settings, onChange, onReset, hardware, onReplayTo
         <div className="page-head-copy">
           <div className="eyebrow">Preferences</div>
           <h1 className="page-title">设置</h1>
-          <p className="page-sub">九组设置按日常、模型与数据、维护三块排列；每行右侧只留一个当前状态，字体库只改对话阅读区，不换界面字体。</p>
+          <p className="page-sub">十一组设置按日常、模型与数据、维护三块排列；每行右侧只留一个当前状态，字体库只改对话阅读区，不换界面字体。</p>
         </div>
       </div>
 
@@ -2604,6 +3319,7 @@ export function SettingsPage({ settings, onChange, onReset, hardware, onReplayTo
                       type="button"
                       key={item.id}
                       className="settings-row"
+                      data-settings-group={item.id}
                       aria-label={`打开${item.title}`}
                       onClick={() => goSection(item.id)}
                     >
@@ -2645,6 +3361,7 @@ export function SettingsPage({ settings, onChange, onReset, hardware, onReplayTo
 
   return (
     <div className="shot-stage settings-stage">
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">{sectionAnnouncement}</div>
       <div className="shot-page">
         <div className="shot-body settings-enter" key={stageSeq}>
           {section === null ? renderHome() : renderDetail(section)}

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { BrandMark } from './BrandMark'
 import { WindowControls } from './WindowControls'
@@ -8,59 +7,63 @@ import { APP_VERSION } from '../version'
 export type LaunchPhase = 'connect' | 'probe' | 'ready' | 'error'
 
 /**
- * 启动页时间线（毫秒，从挂载算起），与 launch.css 里的动画延迟一一对应：
- * 0.00s 星野与星云浮现 → 0.20s 流星划过 → 0.12s 星芒点亮 → 0.24s 强光炸开
- * 0.30s 三条轨道展开并开始缓慢旋转，0.35s 起八道流光向中心汇聚
- * 0.70s 字标逐字浮起 → 1.20s 副标与说明 → 1.50s 进度条
+ * 启动页：一枚品牌星芒，两道光弧轨道。
  *
- * 入场走完（2.1s）之前不允许收场，满 3.0s 且内核就绪后再停 0.6s 展示「准备完成」，
- * 最后 0.64s 收场。冷启动 sidecar 慢时继续按真实进度等待，不提前收场。
+ * 画面只有四样东西：缓慢流动的两团柔光、星芒与它的轨道、字标、一行阶段文案。
+ * 进度不单独放进度条，而是**轨道本身被点亮**：外圈轨道按真实启动进度逐段点亮
+ * （连接内核 22% → 读取硬件与偏好 64% → 准备完成 100%），另有一颗光点沿轨道匀速滑行。
+ * 颜色全部读应用主题令牌（强调色、文字、描边、底色），浅色 / 深色、色板与深浅分套
+ * 强调色都会跟着变，不另起一套配色。
+ *
+ * **每一帧都只走合成器**：所有动效只用 `transform` 与 `opacity`，并且挂在独立的
+ * HTML 层上（不挂在 SVG 子元素上），所以轨道点亮、光点滑行、星芒呼吸都不会触发
+ * 重绘或重排，刷新率跟显示器走——120 / 144 Hz 屏上能跑到 120 / 144 帧。
+ *
+ * 时间线（毫秒，从挂载算起），与 launch.css 里的动画延迟一一对应：
+ * 0.00s 底色与柔光 → 0.10s 星芒入场 → 0.25s 柔光与远轨 → 0.45s 轨道与进度刻度
+ * 0.55s / 0.68s「天」「枢」自遮罩下浮起 → 1.05s 阶段文案
+ *
+ * 入场走完（1.4s）之前不允许收场，满 2.6s 且内核就绪后再停 0.5s 展示「准备完成」，
+ * 最后 0.56s 收场。冷启动 sidecar 慢时继续按真实进度等待，不提前收场。
  *
  * 启动页不跟随系统的「减少动态效果」压成 0.6 秒：很多 Windows（尤其云桌面）
  * 为了性能关掉了客户端动画，WebView 会报 prefers-reduced-motion，启动页就会
  * 一闪而过。这里固定播完整入场，同时保留「跳过启动动画」和 Esc 给不想看的人。
  */
-const INTRO_MS = 2100
-const MIN_VISIBLE_MS = 3000
-const READY_HOLD_MS = 600
-const EXIT_MS = 640
+const INTRO_MS = 1400
+const MIN_VISIBLE_MS = 2600
+const READY_HOLD_MS = 500
+const EXIT_MS = 560
 const QUICK_MIN_VISIBLE_MS = 800
 const QUICK_READY_HOLD_MS = 120
 const QUICK_EXIT_MS = 220
 
-const STAGES: Record<LaunchPhase, { percent: number; label: string; note: string }> = {
-  connect: {
-    percent: 22,
-    label: '正在连接本机内核',
-    note: '启动本机 sidecar，确认接口与一次性令牌可用。',
-  },
-  probe: {
-    percent: 64,
-    label: '正在读取硬件与偏好',
-    note: '识别处理器、内存与显卡，读回上次的主题与材质。',
-  },  ready: {
-    percent: 100,
-    label: '准备完成',
-    note: '工作台已就绪，正在进入。',
-  },
-  error: {
-    percent: 100,
-    label: '本机内核没有响应',
-    note: '可以先检查安装目录与日志，再重新连接。',
-  },
+const STAGES: Record<LaunchPhase, { percent: number; label: string }> = {
+  connect: { percent: 22, label: '正在连接本机内核' },
+  probe: { percent: 64, label: '正在读取硬件与偏好' },
+  ready: { percent: 100, label: '准备完成' },
+  error: { percent: 100, label: '本机内核没有响应' },
 }
 
-/** 汇聚的流光：起点相对舞台中心的偏移，延迟错开，最后在星芒处收束。 */
-const SPARKS: Array<{ x: string; y: string; delay: number }> = [
-  { x: '-46vw', y: '-30vh', delay: 300 },
-  { x: '48vw', y: '-26vh', delay: 420 },
-  { x: '-54vw', y: '6vh', delay: 480 },
-  { x: '44vw', y: '28vh', delay: 360 },
-  { x: '-28vw', y: '40vh', delay: 560 },
-  { x: '58vw', y: '-4vh', delay: 620 },
-  { x: '-16vw', y: '-46vh', delay: 700 },
-  { x: '20vw', y: '44vh', delay: 780 },
-]
+/** 进度刻度：36 段，每段一个独立合成层，只用 opacity 点亮。 */
+const ARC_SEGMENTS = 36
+/** 徽记画布 300×233（viewBox 360×280 等比缩放 0.8333），轨道半径换算成 CSS 像素。 */
+const ORBIT = { rx: 125, ry: 50, tilt: -12, cx: 150, cy: 50 }
+
+const SEGMENTS = Array.from({ length: ARC_SEGMENTS }, (_, index) => {
+  const t = (index / ARC_SEGMENTS) * Math.PI * 2
+  // 切线方向取参数方程的导数：椭圆上各段的朝向才贴着轨道。
+  const tangent = (Math.atan2(ORBIT.ry * Math.cos(t), -ORBIT.rx * Math.sin(t)) * 180) / Math.PI
+  return {
+    left: ORBIT.cx + ORBIT.rx * Math.cos(t),
+    top: ORBIT.cy + ORBIT.ry * Math.sin(t),
+    rotate: tangent,
+  }
+})
+
+/** 四角星芒：独立一层（70×70，中心 (42,42)），呼吸只动这一层的 transform。 */
+const STAR = 'M42 0C45.5 30 54 38.5 84 42 54 45.5 45.5 54 42 84 38.5 54 30 45.5 0 42 30 38.5 38.5 30 42 0Z'
+const STAR_CORE = 'M42 14C43.6 34 50 40.4 70 42 50 43.6 43.6 50 42 70 40.4 50 34 43.6 14 42 34 40.4 40.4 34 42 14Z'
 
 export function SplashScreen({ phase, error, quick = false, onRetry, onDone }: {
   phase: LaunchPhase
@@ -139,6 +142,7 @@ export function SplashScreen({ phase, error, quick = false, onRetry, onDone }: {
         ? '本机 sidecar 没有在预期时间内就绪。请检查端口占用、安装目录与日志，然后重新连接。'
         : error)
     : ''
+  const lit = isError ? 0 : Math.round((percent / 100) * ARC_SEGMENTS)
 
   return (
     <section
@@ -147,13 +151,7 @@ export function SplashScreen({ phase, error, quick = false, onRetry, onDone }: {
       aria-label={isError ? '本机内核没有响应' : '天枢正在启动'}
       aria-busy={phase !== 'ready' && !isError}
     >
-      <div className="launch-sky" aria-hidden>
-        <div className="launch-nebula" />
-        <div className="launch-stars far" />
-        <div className="launch-stars near" />
-        <div className="launch-comet" />
-      </div>
-      <div className="launch-vignette" aria-hidden />
+      <div className="launch-aura" aria-hidden><i /><i /></div>
 
       <header className="launch-chrome" data-tauri-drag-region>
         <div className="launch-brand" data-tauri-drag-region>
@@ -165,45 +163,74 @@ export function SplashScreen({ phase, error, quick = false, onRetry, onDone }: {
       </header>
 
       <main className="launch-stage">
-        <div className="launch-inflow" aria-hidden>
-          {SPARKS.map((spark, index) => (
-            <i
-              key={index}
-              style={{ '--dx': spark.x, '--dy': spark.y, '--d': `${spark.delay}ms` } as CSSProperties}
-            />
-          ))}
-        </div>
+        <div className="launch-emblem" aria-hidden>
+          {/* 柔光与远轨：静态内容，只做一次 opacity 淡入。 */}
+          <svg className="launch-emblem-glow" viewBox="0 40 360 280">
+            <defs>
+              <radialGradient id="lq-bloom" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor="var(--emblem)" stopOpacity="0.30" />
+                <stop offset="52%" stopColor="var(--emblem)" stopOpacity="0.08" />
+                <stop offset="100%" stopColor="var(--emblem)" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <circle cx="180" cy="180" r="150" fill="url(#lq-bloom)" />
+            <ellipse cx="180" cy="180" rx="172" ry="74" transform="rotate(-12 180 180)" fill="none" stroke="var(--line-strong)" strokeWidth="1" />
+          </svg>
 
-        <div className={`launch-orbit ${isError ? 'is-error' : ''}`} aria-hidden>
-          <span className="launch-rays" />
-          <i className="launch-ring outer" />
-          <i className="launch-ring main" />
-          <i className="launch-ring inner" />
-          <span className="launch-flash" />
-          <i className="launch-beacon" />
-          <div className="launch-satellite"><i /></div>
-          <div className="launch-mark">
-            <BrandMark size={112} />
-            <i className="launch-mark-shine" />
+          {/* 底轨、近轨光弧与卫星点：同样静态。 */}
+          <svg className="launch-emblem-rings" viewBox="0 40 360 280">
+            <defs>
+              <linearGradient id="lq-arc" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor="var(--emblem)" stopOpacity="0" />
+                <stop offset="46%" stopColor="var(--emblem)" stopOpacity="0.62" />
+                <stop offset="100%" stopColor="var(--emblem)" stopOpacity="0" />
+              </linearGradient>
+            </defs>
+            <ellipse cx="180" cy="180" rx="150" ry="60" transform="rotate(-12 180 180)" fill="none" stroke="var(--line-strong)" strokeWidth="1" />
+            <ellipse cx="180" cy="180" rx="100" ry="38" transform="rotate(-12 180 180)" fill="none" stroke="url(#lq-arc)" strokeWidth="1.2" />
+            <circle cx="307" cy="188" r="3.4" fill="var(--emblem)" />
+          </svg>
+
+          {/* 进度刻度：36 段，各自一层，只用 opacity 点亮。 */}
+          <div className="launch-arc">
+            {SEGMENTS.map((segment, index) => (
+              <i
+                key={index}
+                className={index < lit ? 'is-lit' : ''}
+                style={{ left: `${segment.left}px`, top: `${segment.top}px`, transform: `translate(-50%, -50%) rotate(${segment.rotate}deg)` }}
+              />
+            ))}
+          </div>
+
+          {/* 滑行光点：先压缩再旋转才是椭圆轨道（压缩必须套在旋转外面），光点反向拉伸还原成圆。 */}
+          <div className="launch-runner">
+            <div className="launch-runner-squash">
+              <div className="launch-runner-spin"><i /></div>
+            </div>
+          </div>
+
+          {/* 星芒：独立一层，呼吸只动 transform。 */}
+          <div className="launch-star-wrap">
+            <svg viewBox="0 0 84 84">
+              <defs>
+                <linearGradient id="lq-star-fill" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stopColor="var(--emblem-hi)" />
+                  <stop offset="100%" stopColor="var(--emblem)" />
+                </linearGradient>
+              </defs>
+              <path d={STAR} fill="url(#lq-star-fill)" />
+              <path className="launch-star-core" d={STAR_CORE} />
+            </svg>
           </div>
         </div>
 
         <div className="launch-word" aria-label="天枢">
-          <span>天</span><span>枢</span>
+          <span><i>天</i></span><span><i>枢</i></span>
         </div>
-        <div className="launch-kicker">TIANSHU · LOCAL MODEL WORKBENCH</div>
-        <p className="launch-copy">把模型收拢到这台机器。找模型、下载、校验、推理与对话，都在本地完成。</p>
 
-        <div className="launch-meter">
-          <div className="launch-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-label="启动进度">
-            <i style={{ width: `${percent}%` }} />
-            <b style={{ left: `calc(${percent}% - 8px)` }} />
-          </div>
-          <div className="launch-status" role="status" aria-live="polite">
-            <span className={`launch-dot ${isError ? 'error' : phase === 'ready' ? 'ready' : ''}`} />
-            <span>{stage.label}</span>
-          </div>
-          <div className="launch-note">{stage.note}</div>
+        <div className="launch-status" role="status" aria-live="polite">
+          <span className={`launch-dot ${isError ? 'error' : phase === 'ready' ? 'ready' : ''}`} />
+          <span>{stage.label}</span>
         </div>
 
         {isError && (
@@ -220,6 +247,10 @@ export function SplashScreen({ phase, error, quick = false, onRetry, onDone }: {
           <button className="launch-skip" onClick={skip}>
             跳过启动动画 <kbd>Esc</kbd>
           </button>
+        )}
+
+        {!isError && (
+          <div className="sr-only" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-label="启动进度" />
         )}
       </main>
 

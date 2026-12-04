@@ -70,9 +70,13 @@ export function useUpdateDownload(onMessage?: (text: string) => void) {
   /** 安装这一步本身失败（UAC 被拒、安装器没起来、脚本报错）：给三条出路，而不是只弹一个 toast。 */
   const [installError, setInstallError] = useState('')
 
-  // 换了一个版本后，上一次的拒绝理由就过期了；下载状态变化不清安装失败原因，
-  // 否则「无法启动升级」的详情会在下一次轮询时被抹掉，只剩一个短暂 toast。
-  useEffect(() => { setBlocked(null); setPortableBlocked(false); setInstallError('') }, [download?.version])
+  // 换了一个版本，或者下载包的状态/类型/校验值变了，上一次的拒绝理由就过期了。
+  // 单看 version 不够：增量包被校验成整包、未校验整包重新下好，版本号都没变，但按钮该恢复。
+  useEffect(() => {
+    setBlocked(null)
+    setPortableBlocked(false)
+    setInstallError('')
+  }, [download?.version, download?.state, download?.kind, download?.verified, download?.expectedSha])
 
   useEffect(() => {
     let alive = true
@@ -91,10 +95,10 @@ export function useUpdateDownload(onMessage?: (text: string) => void) {
     return () => window.clearInterval(timer)
   }, [installing])
 
-  async function start() {
+  async function start(forceFull = false) {
     setBusy(true)
     try {
-      setDownload(await api.startUpdateDownload())
+      setDownload(await api.startUpdateDownload(forceFull))
     } catch (e) {
       onMessage?.(readableError(e, '安装包下载失败'))
     } finally { setBusy(false) }
@@ -105,39 +109,57 @@ export function useUpdateDownload(onMessage?: (text: string) => void) {
   }
 
   /** 先问服务端能不能装，再交给桌面壳退出并安装；绿色版或校验缺失会被这里拦住。
-   *  开启增量时先尝试只下补丁（约 5MB），失败或不可用自动回落到完整安装包。
-   *  绿色包是例外：安装包对它永远装不了，整包被拒后再回头试一次增量。 */
+   *  增量 ready 时直接用服务端已经写好的计划启动 helper，不再重复准备；
+   *  增量失败或状态不可用时自动开始下载完整安装包，普通用户不需要自己找文件。 */
   async function install(preferDelta: boolean) {
     setBusy(true)
     setBlocked(null)
     setPortableBlocked(false)
     setInstallError('')
+    const current = download
     try {
-      // 已经下好整包（文件名是 .exe）就别再回头拉增量：走增量的那一步要联网，
-      // 网络一卡，“确认重启”就会长时间毫无反应。整包既然已经过了 SHA256，直接拿它装。
-      const alreadyFull = /\.exe$/i.test(download?.fileName ?? '')
-      if (preferDelta && !alreadyFull) {
-        const delta = await api.prepareUpdateDelta().catch(() => null)
-        if (delta?.ok) {
+      // 旧服务端没有 kind 字段，用文件名兜底判断；不能只看体积，小安装包会被误认成增量。
+      const deltaReady = current?.state === 'ready' && (
+        current.kind === 'delta' || (!current.kind && /\.json\.gz$/i.test(current.fileName ?? ''))
+      )
+
+      if (deltaReady && current) {
+        let planPath = current.planPath
+        // 兼容旧服务端：只有没有 planPath 时才需要再准备一次。
+        if (!planPath && preferDelta) {
+          const delta = await api.prepareUpdateDelta().catch(() => null)
+          if (delta?.ok) planPath = delta.planPath
+        }
+        if (planPath) {
           setInstalling(true)
           try {
-            await api.applyUpdateDelta(delta.planPath, delta.version)
+            await api.applyUpdateDelta(planPath, current.version)
             return
           } catch (deltaError) {
-            // 增量没起来不能把用户卡死在原地：先退回完整安装包再试一次。
-            // 老客户端（beta.2/beta.3）没有这层兜底，只能手动装；beta.4 起生效。
             setInstalling(false)
+            const prep = await api.updateInstallPrep().catch(() => null)
+            if (prep?.kind === 'portable') {
+              setPortableBlocked(true)
+              setBlocked(portableMessage(prep.error, readableError(deltaError, '增量升级没有启动'), current.version || prep.version))
+              return
+            }
             onMessage?.(`${readableError(deltaError, '增量升级没有启动')}，正在改用完整安装包…`)
           }
         }
+
+        // 没有可执行计划，或增量没启动：直接换完整安装包。
+        // 这里必须走 forceFull，否则服务端会把增量 ready 又原样返回，用户会卡在一个装不了的包上。
+        setBlocked(null)
+        setDownload(await api.startUpdateDownload(true))
+        return
       }
+
       const prep = await api.updateInstallPrep()
       if (!prep.canInstall) {
-        // 条件不满足时不再抛给全局提示：直接把主按钮换成“打开文件夹手动安装”，
+        // 条件不满足时不再抛给全局提示：直接把主按钮换成可执行的下一步，
         // 否则会出现“不能同版本覆盖”的红色提示和亮着的“重启并升级”并存的矛盾界面。
         if (prep.kind === 'portable') {
           // 绿色包：运行安装包会把它变成安装版，所以整包一定被拒；增量是原地替换，对它可用。
-          // 以前这里直接拒绝，又因为下好的是 .exe 而从不回头试增量——绿色包永远升不了。
           const delta = await api.prepareUpdateDelta().catch(() => null)
           if (delta?.ok) {
             setInstalling(true)
@@ -155,7 +177,7 @@ export function useUpdateDownload(onMessage?: (text: string) => void) {
           setBlocked(portableMessage(prep.error, delta?.error, download?.version ?? prep.version))
           return
         }
-        setBlocked(prep.error || '当前无法应用内升级，请手动安装')
+        setBlocked(prep.error || '当前无法应用内升级，请重新下载完整安装包')
         return
       }
       setInstalling(true)
@@ -239,9 +261,10 @@ function InstallConfirm({ busy, onConfirm, onCancel }: {
 
 /** 启动时检测到新版本后的轻提示：进度、暂停/继续、重启升级都在横幅里完成，细节进设置页。
  *  ref 与 inert 给外层的浮层编排用（入场 / 退场动画挂在根上，退场期间不可点）。 */
-export function UpdateBanner({ ref, inert = false, check, onDismiss, onOpenSettings, onOpenReleaseNotes, onMessage, onSnooze, onEnableQuitInstall, autoInstallOnQuit = true, forced = false }: {
+export function UpdateBanner({ ref, inert = false, announce = true, check, onDismiss, onOpenSettings, onOpenReleaseNotes, onMessage, onSnooze, onEnableQuitInstall, autoInstallOnQuit = true, forced = false }: {
   ref?: Ref<HTMLDivElement>
   inert?: boolean
+  announce?: boolean
   check: UpdateCheck
   onDismiss: () => void
   onOpenSettings: () => void
@@ -255,9 +278,18 @@ export function UpdateBanner({ ref, inert = false, check, onDismiss, onOpenSetti
   const { download, busy, installing, blocked, portableBlocked, installError, start, pause, install, reveal, percent, speed, etaLabel } = useUpdateDownload(onMessage)
   const [confirming, setConfirming] = useState(false)
   const ready = download?.state === 'ready'
-  const deltaReady = ready && !!download && !!check.asset && download.totalBytes > 0 && download.totalBytes < check.asset.size
+  const deltaReady = ready && !!download && (
+    download.kind === 'delta' ||
+    (!download.kind && !!check.asset && download.totalBytes > 0 && download.totalBytes < check.asset.size)
+  )
+  const installerReady = ready && !deltaReady
   const downloading = download?.state === 'downloading' || download?.state === 'verifying'
   const paused = download?.state === 'paused'
+  // 增量没起来会立刻转去下完整包；下载状态一离开 ready，确认框必须收起，
+  // 否则“确认重启”会悬在新一轮下载上面，用户再点只会得到“安装包还没下载完成”。
+  useEffect(() => {
+    if (download?.state !== 'ready' || blocked || installError) setConfirming(false)
+  }, [download?.state, blocked, installError])
   // 源与序号：换源时界面要跟着变，用户才知道“它在换一条路，不是卡死”。
   const sourceLabel = download?.sourceHost
     ? `${download.sourceHost}${download.sourceCount && download.sourceCount > 1 ? `（第 ${download.sourceIndex}/${download.sourceCount} 个源）` : ''}`
@@ -280,7 +312,7 @@ export function UpdateBanner({ ref, inert = false, check, onDismiss, onOpenSetti
 
   if (installing) {
     return (
-      <div className="update-banner" role="status" ref={ref} inert={inert}>
+      <div className="update-banner" role={announce ? 'status' : undefined} aria-live={announce ? 'polite' : 'off'} ref={ref} inert={inert}>
         <div className="update-banner-head">
           <span className="update-banner-badge"><RefreshCw size={14} aria-hidden /></span>
           <div className="update-banner-copy">
@@ -293,13 +325,13 @@ export function UpdateBanner({ ref, inert = false, check, onDismiss, onOpenSetti
   }
 
   return (
-    <div className="update-banner" role="status" ref={ref} inert={inert}>
+    <div className="update-banner" role={announce ? 'status' : undefined} aria-live={announce ? 'polite' : 'off'} ref={ref} inert={inert}>
       <div className="update-banner-head">
         <span className="update-banner-badge"><RefreshCw size={14} aria-hidden /></span>
         <div className="update-banner-copy">
           <div className="update-banner-title">
             {blocked && ready
-              ? `v${check.latestVersion} 需要手动安装`
+              ? deltaReady ? `v${check.latestVersion} 增量包需要重试` : `v${check.latestVersion} 的完整包需要重新下载`
               : ready ? `v${check.latestVersion} 已准备好`
               : check.downgrade ? `可换回正式版 v${check.latestVersion}`
               : `发现新版本 v${check.latestVersion}`}
@@ -307,10 +339,10 @@ export function UpdateBanner({ ref, inert = false, check, onDismiss, onOpenSetti
           </div>
           <div className="update-banner-sub">
             当前 v{check.currentVersion}
-            {download && download.totalBytes > 0 && check.asset && download.totalBytes < check.asset.size
+            {deltaReady && download
               ? ` · 增量包 ${formatBytes(download.totalBytes)}`
               : check.asset ? ` · 安装包 ${formatBytes(check.asset.size)}` : ''}
-            {ready ? (autoInstallOnQuit && !deltaReady ? ' · 重启或退出应用都会完成升级' : ' · 重启即可完成升级') : ''}
+            {ready ? (autoInstallOnQuit && !deltaReady ? ' · 重启或退出应用都会完成升级' : deltaReady ? ' · 重启后按增量升级' : ' · 重启即可完成升级') : ''}
             {ready && download?.signed ? ' · 已签名' : ''}
             {forced && !ready ? ' · 当前版本太低，这版发布后不再提供旧版支持' : ''}
           </div>
@@ -324,7 +356,7 @@ export function UpdateBanner({ ref, inert = false, check, onDismiss, onOpenSetti
 
       {downloading && (
         <div className="update-progress" aria-label={`已下载 ${percent}%`}>
-          <div className="update-progress-bar"><span style={{ width: `${percent}%` }} /></div>
+          <div className="update-progress-bar"><span style={{ transform: `translateX(${percent - 100}%)` }} /></div>
           <div className="update-progress-note">
             {download?.state === 'verifying'
               ? '正在校验签名与 SHA256…'
@@ -368,10 +400,20 @@ export function UpdateBanner({ ref, inert = false, check, onDismiss, onOpenSetti
                     <RefreshCw aria-hidden />重试增量升级
                   </button>
                 )}
-                <button type="button" className={blocked || installError ? 'btn ghost sm' : 'btn primary sm'} onClick={() => void reveal()}>
-                  <FolderOpen aria-hidden />打开文件夹手动装
+                {blocked && !portableBlocked && (
+                  <button type="button" className="btn primary sm" disabled={busy} onClick={() => void start(true)}>
+                    <Download aria-hidden />重新下载完整包
+                  </button>
+                )}
+                {installError && !blocked && deltaReady && (
+                  <button type="button" className="btn ghost sm" disabled={busy} onClick={() => void start(true)}>
+                    <Download aria-hidden />下载完整包
+                  </button>
+                )}
+                <button type="button" className="btn ghost sm" onClick={() => void reveal()}>
+                  <FolderOpen aria-hidden />打开文件夹
                 </button>
-                {onEnableQuitInstall && !autoInstallOnQuit && download?.signed && (
+                {onEnableQuitInstall && !autoInstallOnQuit && installerReady && download?.signed && (
                   <button type="button" className="btn ghost sm" onClick={onEnableQuitInstall}>
                     <RefreshCw aria-hidden />下次退出时自动装
                   </button>
@@ -380,11 +422,16 @@ export function UpdateBanner({ ref, inert = false, check, onDismiss, onOpenSetti
             ) : (
               <>
                 <button type="button" className="btn primary sm" disabled={busy} onClick={() => setConfirming(true)}>
-                  <Check aria-hidden />重启并升级
+                  <Check aria-hidden />{deltaReady ? '重启并按增量升级' : '重启并升级'}
                 </button>
                 <button type="button" className="btn ghost sm" onClick={() => void reveal()}>
-                  {deltaReady ? '下载文件' : '安装包'}
+                  {deltaReady ? '增量文件' : '安装包'}
                 </button>
+                {deltaReady && (
+                  <button type="button" className="btn ghost sm" disabled={busy} onClick={() => void start(true)}>
+                    <Download aria-hidden />下载完整包
+                  </button>
+                )}
                 {onSnooze && <button type="button" className="btn ghost sm" onClick={() => onSnooze(24)}>24 小时后</button>}
               </>
             )

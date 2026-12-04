@@ -99,7 +99,8 @@ export function ModelsPage({ toast, onOpenChat, onOpenLibrary }: {
         await refresh(true)
         return
       }
-      setRuntime(state)
+      // 4 秒一次的空轮询不要每次都换引用：内容没变就保留旧对象，卡片与列表不重渲染。
+      setRuntime(prev => JSON.stringify(prev) === JSON.stringify(state) ? prev : state)
     } catch {
       // 轮询失败不弹错，下一次再试；手动刷新仍可立刻反馈。
     }

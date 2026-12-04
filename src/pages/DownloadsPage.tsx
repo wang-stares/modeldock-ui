@@ -95,7 +95,7 @@ export function DownloadsPage({ jobs, refresh, toast, onOpenLibrary }: { jobs: D
                   <span>{job.state === 0 ? rate(job.bytesPerSecond) : bytes(job.totalBytes || job.bytes)}</span>
                 </div>
                 <div className={`progress ${job.state === 1 ? 'completed' : job.state === 2 || job.state === 3 ? 'failed' : ''}`}>
-                  <i style={{ width: `${job.state === 1 ? 100 : pct * 100}%` }} />
+                  <i style={{ transform: `translateX(${(job.state === 1 ? 0 : pct - 1) * 100}%)` }} />
                 </div>
                 {job.state === 0 && (
                   <div className="progress-detail">
@@ -134,7 +134,7 @@ export function DownloadsPage({ jobs, refresh, toast, onOpenLibrary }: { jobs: D
             <div className="metric"><div className="metric-label">排队中</div><div className="metric-value">{queued.length}</div></div>
             <div className="metric"><div className="metric-label">已完成</div><div className="metric-value">{done.length}</div></div>
             <div className="metric"><div className="metric-label">失败 / 取消</div><div className="metric-value">{failed.length}</div></div>
-            <div className="metric"><div className="metric-label">已占用</div><div className="metric-value" style={{ fontSize: 14 }}>{bytes(used)}</div></div>
+            <div className="metric"><div className="metric-label">已占用</div><div className="metric-value" style={{ fontSize: 'calc(14px * var(--ui-font-scale, 1))' }}>{bytes(used)}</div></div>
           </div>
         </div>
         <div className="side-card">

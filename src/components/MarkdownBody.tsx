@@ -1,4 +1,4 @@
-import { isValidElement, useDeferredValue, useEffect, useRef, useState, type ReactNode } from 'react'
+import { isValidElement, memo, useDeferredValue, useEffect, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkBreaks from 'remark-breaks'
@@ -122,15 +122,56 @@ const components: Components = {
   table: ({ children }) => <div className="md-table-wrap"><table>{children}</table></div>,
 }
 
+/** 流式重排的最小间隔：60 帧里最多重排 3 次，文字仍是一段一段往上长。 */
+const STREAM_FRAME_MS = 50
+
+/**
+ * 流式正文的节流：把 60 次/秒的 delta 合成约 20 次/秒的重排。
+ * 每次 delta 都整篇重跑 remark + highlight，是长回答卡顿的主因；终稿永远用原文，不经过这里。
+ */
+function useStreamedText(content: string, streaming: boolean) {
+  const [shown, setShown] = useState(content)
+  const latest = useRef(content)
+  const lastAt = useRef(0)
+  const timer = useRef<number | null>(null)
+  latest.current = content
+
+  useEffect(() => {
+    if (!streaming) {
+      if (timer.current !== null) { window.clearTimeout(timer.current); timer.current = null }
+      lastAt.current = 0
+      setShown(content)
+      return
+    }
+    const emit = () => {
+      timer.current = null
+      lastAt.current = performance.now()
+      setShown(latest.current)
+    }
+    const wait = STREAM_FRAME_MS - (performance.now() - lastAt.current)
+    if (wait <= 0) emit()
+    else if (timer.current === null) timer.current = window.setTimeout(emit, wait)
+  }, [content, streaming])
+
+  useEffect(() => () => {
+    if (timer.current !== null) window.clearTimeout(timer.current)
+  }, [])
+
+  return streaming ? shown : content
+}
+
 /**
  * 对话正文的 Markdown 渲染器。
  * 只开 GFM 与本地高亮，不开 rehype-raw；原始 HTML 按文本处理，不用 CDN、不加载远程图片。
+ *
+ * memo 是必须的：对话页任何一次重渲染（下载轮询、toast、输入框按键）都会重建消息列表，
+ * 没有 memo 时每条历史消息都会重跑一遍 Markdown 解析，实测一次能卡 290 ms。
  */
-export function MarkdownBody({ content, streaming = false }: { content: string; streaming?: boolean }) {
-  // 流式时每次 delta 都重排 Markdown；让 React 把解析降到后台，输入和滚动不被长回答拖住。
-  // 终稿不用 deferred，切换会话时不会短暂显示上一份内容。
-  const deferred = useDeferredValue(content)
-  const shown = streaming ? deferred : content
+export const MarkdownBody = memo(function MarkdownBody({ content, streaming = false }: { content: string; streaming?: boolean }) {
+  // 流式时先按 50 ms 节流，再让 React 把解析降到后台；终稿不用 deferred，切换会话时不会短暂显示上一份内容。
+  const paced = useStreamedText(content, streaming)
+  const deferred = useDeferredValue(paced)
+  const shown = streaming ? deferred : paced
   return (
     <div className="md-body">
       <ReactMarkdown
@@ -143,4 +184,4 @@ export function MarkdownBody({ content, streaming = false }: { content: string; 
       </ReactMarkdown>
     </div>
   )
-}
+})

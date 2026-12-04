@@ -137,3 +137,15 @@ export function AboutIcon(props: IconProps) {
     </Svg>
   )
 }
+
+/** 无障碍：张开双臂的人形，保留头、躯干与四肢，16px 下不糊。 */
+export function AccessibilityIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="4.4" r="1.8" />
+      <path d="M4.6 8.1c2.4.8 4.9 1.2 7.4 1.2s5-.4 7.4-1.2" />
+      <path d="M12 9.3v5.2" />
+      <path d="M12 14.5l-3.2 5.2M12 14.5l3.2 5.2" />
+    </Svg>
+  )
+}

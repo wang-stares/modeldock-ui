@@ -16,8 +16,10 @@ import { ChatPage } from './pages/ChatPage'
 import { DownloadsPage } from './pages/DownloadsPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { pageKeys, type AgentProfileId, type AppSettings, type DownloadJob, type HardwareProfile, type PageKey, type UpdateCheck } from './types'
+import { tintSolids } from './theme/tint'
+import { onAccent } from './theme/accent'
 
-const defaultSettings: AppSettings = { theme: 'system', material: 'acrylic', accent: '#3482ff', backend: 'auto', autoCheckUpdate: true, autoDownloadUpdate: true, autoInstallOnQuit: true, updateChannel: 'stable', deltaUpdate: true, agentNetwork: false, closeToTray: true, downloadConcurrency: 1, downloadLimitKbps: 0, downloadMaxGb: 0, notifyDownloadComplete: true, inferenceContext: 0, inferenceGpuLayers: -1, inferenceThreads: 0, motion: true, startupSplash: 'full', startupPage: 'library', chatSendKey: 'enter', chatFontSize: 'standard', chatFont: 'system', chatWrapLong: true, defaultAgentMode: 'last', diagnosticLogEnabled: false, diagnosticLogMode: 'days', diagnosticLogDays: 7, diagnosticLogSizeMb: 100 }
+const defaultSettings: AppSettings = { theme: 'system', themeLightAt: '07:00', themeDarkAt: '19:00', tint: 'neutral', tintSeed: '#6f8fb3', tintStrength: 42, material: 'acrylic', materialDepth: 'standard', cornerRadius: 'standard', density: 'standard', uiFontSize: 'standard', contrast: 'standard', codeTheme: 'follow', focusBoost: false, largeTargets: false, relaxedText: false, announceChanges: false, skipLink: false, accent: '#3482ff', accentDark: '#277af7', accentSplit: false, backend: 'auto', autoCheckUpdate: true, autoDownloadUpdate: true, autoInstallOnQuit: true, updateChannel: 'stable', deltaUpdate: true, agentNetwork: false, closeToTray: true, downloadConcurrency: 1, downloadLimitKbps: 0, downloadMaxGb: 0, notifyDownloadComplete: true, inferenceContext: 0, inferenceGpuLayers: -1, inferenceThreads: 0, motion: true, startupSplash: 'full', startupPage: 'library', chatSendKey: 'enter', chatFontSize: 'standard', chatFont: 'system', chatWrapLong: true, chatWorkDisplay: 'normal', defaultAgentMode: 'last', diagnosticLogEnabled: false, diagnosticLogMode: 'days', diagnosticLogDays: 7, diagnosticLogSizeMb: 100 }
 
 function loadSettings(): AppSettings {
   try {
@@ -31,6 +33,14 @@ function loadSettings(): AppSettings {
 
 /** 主舞台的页面顺序：镜头按它在轨道上的先后决定往哪边走。 */
 const mainOrder = (key: string) => pageKeys.indexOf(key as PageKey)
+
+const pageLabels: Record<PageKey, string> = {
+  library: '模型库',
+  models: '我的模型',
+  chat: '对话',
+  downloads: '下载中心',
+  settings: '设置',
+}
 
 function isPageKey(value: string | null): value is PageKey {
   return value !== null && pageKeys.includes(value as PageKey)
@@ -47,8 +57,27 @@ function resolveStartupPage(preference: AppSettings['startupPage']): PageKey {
   return 'library'
 }
 
-function effectiveTheme(theme: AppSettings['theme']): 'light' | 'dark' {
-  if (theme !== 'system') return theme
+function parseClock(value: string | undefined): number | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec((value ?? '').trim())
+  if (!match) return null
+  const hour = Number(match[1])
+  const minute = Number(match[2])
+  return hour <= 23 && minute <= 59 ? hour * 60 + minute : null
+}
+
+/** 定时主题：浅色时段为 [浅色开始, 深色开始)，跨午夜时取补集；两个时间相同按浅色。 */
+function scheduledTheme(lightAt: string, darkAt: string, now = new Date()): 'light' | 'dark' {
+  const light = parseClock(lightAt)
+  const dark = parseClock(darkAt)
+  if (light === null || dark === null || light === dark) return 'light'
+  const minutes = now.getHours() * 60 + now.getMinutes()
+  const inLight = light < dark ? minutes >= light && minutes < dark : minutes >= light || minutes < dark
+  return inLight ? 'light' : 'dark'
+}
+
+function effectiveTheme(theme: AppSettings['theme'], lightAt: string, darkAt: string): 'light' | 'dark' {
+  if (theme === 'light' || theme === 'dark') return theme
+  if (theme === 'scheduled') return scheduledTheme(lightAt, darkAt)
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
@@ -70,8 +99,13 @@ export function App() {
   // 主舞台：一次只挂一页；换页只给新页的内容播一次短促入场，不搬动卡片本身。
   const { page, seq, go, jump, target } = usePageSwap(bootPage, mainOrder)
   const [settings, setSettings] = useState<AppSettings>(loadSettings)
+  const [pageAnnouncement, setPageAnnouncement] = useState('')
+  // 主题结算：system 跟系统偏好，scheduled 按本地时间；界面与原生标题栏都读这一个值。
+  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>(() =>
+    effectiveTheme(settings.theme, settings.themeLightAt, settings.themeDarkAt))
   // 内核回来的设置一律归一后再进状态：旧版 sidecar 可能还回 motion: 'oneshot' 这种字符串。
-  const adoptSettings = useCallback((next: AppSettings) => setSettings({ ...next, motion: motionOn(next.motion) }), [])
+  const adoptSettings = useCallback((next: AppSettings) =>
+    setSettings(prev => ({ ...defaultSettings, ...prev, ...next, motion: motionOn(next.motion) })), [])
   // 当前 agent 形态放在 App：左上角切它，会话页与对话都跟着换（3.x 把它藏在会话页的输入框旁）。
   const [agent, setAgentState] = useState<AgentProfileId>(() => {
     if (settings.defaultAgentMode === 'office' || settings.defaultAgentMode === 'code') {
@@ -93,6 +127,7 @@ export function App() {
   const [settingsJump, setSettingsJump] = useState<{ section: 'update' | 'updates'; id: number } | null>(null)
   const toastTimer = useRef<number | null>(null)
   const previousJobs = useRef<DownloadJob[]>([])
+  const jobsSignature = useRef('')
   const startupPageApplied = useRef(false)
   const agentDefaultApplied = useRef(false)
   const agentUserSelected = useRef(false)
@@ -128,6 +163,9 @@ export function App() {
     try { localStorage.setItem('stardock.lastPage', next) } catch { /* 隐私模式忽略 */ }
   }, [target, go])
 
+  const openLibrary = useCallback(() => goPage('library'), [goPage])
+  const openModels = useCallback(() => goPage('models'), [goPage])
+
   function setAgent(next: AgentProfileId) {
     if (next === agent) return
     agentUserSelected.current = true
@@ -136,15 +174,19 @@ export function App() {
     toast(next === 'office' ? '已切到办公 agent：只读写工作区，不执行命令' : '已切到编程 agent：可按白名单执行命令，每次都要你点头')
   }
 
-  function toast(message: string) {
+  const toast = useCallback((message: string) => {
     setToastText(message)
     if (toastTimer.current) window.clearTimeout(toastTimer.current)
     toastTimer.current = window.setTimeout(() => setToastText(''), 3200)
-  }
+  }, [])
 
+  // 下载轮询每 2.2 秒一次：列表没变就不 setState，否则整个 App（含对话页几十条消息）每 2.2 秒重渲染一次。
   async function refreshDownloads() {
     try {
       const list = await api.downloads()
+      const signature = JSON.stringify(list)
+      if (signature === jobsSignature.current) return
+      jobsSignature.current = signature
       setJobs(list)
       const running = list.some(job => job.state === 0)
       if (running) setBackend('本地推理')
@@ -169,6 +211,7 @@ export function App() {
         if (!alive) return
         if (saved) setSettings(prev => ({ ...prev, ...saved, motion: motionOn(saved.motion) }))
         setHardware(hw)
+        jobsSignature.current = JSON.stringify(list)
         setJobs(list)
         setLaunchPhase('ready')
         setReady(true)
@@ -215,29 +258,88 @@ export function App() {
       .catch(() => { /* 浏览器预览或窗口不在前台时忽略 */ })
   }, [jobs, settings.notifyDownloadComplete])
 
+  // 主题结算：system 跟系统偏好，scheduled 按本地时间。每 30 秒对齐一次；
+  // 窗口从托盘恢复时立即补算，隐藏期间不跑计时也不影响结果。
   useEffect(() => {
-    const root = document.documentElement
-    const apply = () => { root.dataset.theme = effectiveTheme(settings.theme) }
+    const apply = () => setResolvedTheme(
+      effectiveTheme(settings.theme, settings.themeLightAt, settings.themeDarkAt))
     apply()
     const media = window.matchMedia('(prefers-color-scheme: dark)')
     const onChange = () => { if (settings.theme === 'system') apply() }
     media.addEventListener('change', onChange)
-    return () => media.removeEventListener('change', onChange)
-  }, [settings.theme])
+    const timer = window.setInterval(apply, 30_000)
+    const onVisible = () => { if (!document.hidden) apply() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      media.removeEventListener('change', onChange)
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [settings.theme, settings.themeLightAt, settings.themeDarkAt])
+
+  // 屏幕阅读器播报：设置页自己的分区播报由 SettingsPage 负责，避免进入设置时连播两条。
+  useEffect(() => {
+    if (!settings.announceChanges || page === 'settings') {
+      setPageAnnouncement('')
+      return
+    }
+    setPageAnnouncement(`已打开${pageLabels[page]}`)
+  }, [page, settings.announceChanges])
 
   useEffect(() => {
-    document.documentElement.style.setProperty('--accent', settings.accent)
-    const hover = `color-mix(in srgb, ${settings.accent} 84%, #0b2a55)`
-    document.documentElement.style.setProperty('--accent-hover', hover)
-    document.documentElement.style.setProperty('--accent-soft', `${hover}1c`)
-    document.documentElement.style.setProperty('--accent-softer', `${hover}0d`)
-    document.documentElement.dataset.material = settings.material
-    const theme = document.documentElement.dataset.theme || 'light'
-    void import('@tauri-apps/api/core')
-      .then(({ invoke }) => invoke('set_material', { material: settings.material, theme }))
-      .catch(() => { /* browser preview */ })
-    try { localStorage.setItem('stardock.ui', JSON.stringify(settings)) } catch { /* ignore */ }
-  }, [settings])
+    const root = document.documentElement
+    root.dataset.theme = resolvedTheme
+    // 深浅分套打开时，深色主题换用另一套强调色；关闭时两套都用 settings.accent。
+    const accent = resolvedTheme === 'dark' && settings.accentSplit ? settings.accentDark : settings.accent
+    root.style.setProperty('--accent', accent)
+    // 浅色主题往深压、深色主题往白提，hover 才有方向感；soft/softer 用透明度跟随主题。
+    const hover = resolvedTheme === 'light'
+      ? `color-mix(in srgb, ${accent} 86%, #0b2a55)`
+      : `color-mix(in srgb, ${accent} 88%, #ffffff)`
+    root.style.setProperty('--accent-hover', hover)
+    const highContrast = settings.contrast === 'high'
+    const softAlpha = resolvedTheme === 'light' ? (highContrast ? 18 : 12) : (highContrast ? 30 : 20)
+    const softerAlpha = resolvedTheme === 'light' ? (highContrast ? 10 : 6) : (highContrast ? 16 : 10)
+    root.style.setProperty('--accent-soft',
+      `color-mix(in srgb, ${accent} ${softAlpha}%, transparent)`)
+    root.style.setProperty('--accent-softer',
+      `color-mix(in srgb, ${accent} ${softerAlpha}%, transparent)`)
+    root.style.setProperty('--on-accent', onAccent(accent))
+    root.dataset.material = settings.material
+    root.dataset.depth = settings.materialDepth
+    root.dataset.radius = settings.cornerRadius
+    root.dataset.density = settings.density
+    root.dataset.font = settings.uiFontSize
+    root.dataset.contrast = settings.contrast
+    root.dataset.codeTheme = settings.codeTheme
+    root.dataset.tint = settings.tint
+    root.dataset.focus = settings.focusBoost ? 'strong' : 'standard'
+    root.dataset.targets = settings.largeTargets ? 'large' : 'standard'
+    root.dataset.text = settings.relaxedText ? 'relaxed' : 'standard'
+    const solids = tintSolids(resolvedTheme, settings.tint, settings.tintSeed, settings.tintStrength)
+    root.style.setProperty('--canvas-solid', solids.canvas)
+    root.style.setProperty('--rail-solid', solids.rail)
+    root.style.setProperty('--surface-solid', solids.surface)
+  }, [
+    settings.accent, settings.accentDark, settings.accentSplit, settings.contrast, settings.material, settings.materialDepth,
+    settings.cornerRadius, settings.density, settings.uiFontSize,
+    settings.tint, settings.tintSeed, settings.tintStrength, settings.codeTheme, resolvedTheme,
+    settings.focusBoost, settings.largeTargets, settings.relaxedText,
+  ])
+
+  // 窗口材质只在材质、主题、通透度或色板真正变化时通知原生层，并且延后 260ms：
+  // 色板拖动是高频操作，逐帧 invoke 会把整个窗口材质重设一遍，取色后明显卡一两秒。
+  useEffect(() => {
+    const tint = tintSolids(resolvedTheme, settings.tint, settings.tintSeed, settings.tintStrength).canvas
+    const timer = window.setTimeout(() => {
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke('set_material', {
+          material: settings.material, theme: resolvedTheme, depth: settings.materialDepth, tint,
+        }))
+        .catch(() => { /* browser preview */ })
+    }, 260)
+    return () => window.clearTimeout(timer)
+  }, [settings.material, settings.materialDepth, settings.tint, settings.tintSeed, settings.tintStrength, resolvedTheme])
 
   // 对话阅读区字体：界面保持系统字体，只有 chat-layout 用 --chat-font。
   // 目录字体和上传字体都先取成本地 Blob，再用 FontFace 注册，避免 token 进入 CSS。
@@ -282,6 +384,7 @@ export function App() {
   useEffect(() => {
     if (!ready) return
     const timer = window.setTimeout(() => {
+      try { localStorage.setItem('stardock.ui', JSON.stringify(settings)) } catch { /* ignore */ }
       void api.saveSettings(settings).catch(() => { /* offline is fine */ })
     }, 500)
     return () => window.clearTimeout(timer)
@@ -418,8 +521,10 @@ export function App() {
             sendKey={settings.chatSendKey}
             chatFontSize={settings.chatFontSize}
             chatWrapLong={settings.chatWrapLong}
-            onOpenLibrary={() => goPage('library')}
-            onOpenModels={() => goPage('models')}
+            workDisplay={settings.chatWorkDisplay}
+            announce={settings.announceChanges}
+            onOpenLibrary={openLibrary}
+            onOpenModels={openModels}
           />
         )
       case 'library':
@@ -435,6 +540,7 @@ export function App() {
 
   return (
     <div className="app" data-motion={motion ? 'on' : 'off'}>
+      {ready && splashDone && settings.skipLink && <a className="skip-link" href="#main-content">跳到主要内容</a>}
       <div className="ambient" aria-hidden>
         <i /><i /><i />
       </div>
@@ -443,7 +549,7 @@ export function App() {
         <div className={`workspace ${railCollapsed ? 'rail-collapsed' : ''}`}>
           <Rail page={page} onNavigate={goPage} runningDownloads={running} backend={backend} onTour={replayTour}
             collapsed={railCollapsed} onToggle={() => setRailCollapsed(v => !v)} />
-          <main className="main shot-stage">
+          <main className="main shot-stage" id="main-content" tabIndex={-1}>
             <PageStage page={page} seq={seq}>
               {renderPage(page)}
             </PageStage>
@@ -461,6 +567,7 @@ export function App() {
       )}
       <UpdateBannerHost
         check={ready && splashDone ? updateCheck : null}
+        announce={settings.announceChanges}
         onDismiss={dismissUpdate}
         onOpenSettings={openUpdateSettings}
         onOpenReleaseNotes={openReleaseNotes}
@@ -472,6 +579,8 @@ export function App() {
       {ready && splashDone && tourOpen && (
         <Onboarding jobs={jobs} onNavigate={goPage} onClose={closeTour} />
       )}
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">{pageAnnouncement}</div>
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">{settings.announceChanges ? toastText : ''}</div>
       <Toast text={toastText} />
     </div>
   )
